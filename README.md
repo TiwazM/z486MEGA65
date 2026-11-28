@@ -234,7 +234,7 @@ printed on the MEGA65's keycaps:
 | INST/DEL | Backspace; with Shift Insert, with MEGA Delete |
 | CLR/HOME | Home; with Shift End |
 | RESTORE | Delete |
-| F1 F3 F5 F7 F9 F11 | the same; with Shift F2 F4 F6 F8 F10 F12, as on the keycaps (the PC sees no Shift while the key is down) |
+| F1 F3 F5 F7 F9 F11 | the same; with MEGA F2 F4 F6 F8 F10 F12. Shift works as on a PC: SHIFT+F1 is Shift+F1, MEGA+SHIFT+F1 is Shift+F2 |
 | cursor keys | arrows; with MEGA, up/down = Page Up/Down, left/right = Home/End |
 | CTRL, ALT, TAB, both shifts | Ctrl, Alt, Tab, Shift |
 | CAPS LOCK | the turbo switch: down (it latches) = the CPU at 33 MHz, up = full speed (66 MHz); z486's throttle, memory and devices keep full speed. The PC's Caps Lock is MEGA+TAB (SHIFT LOCK holds Shift: the MEGA65 wires it to the left Shift) |
