@@ -263,9 +263,18 @@ begin
       key_up(10); expect("A break", x"9E");
 
       key_down(15);   expect("left shift make", x"2A");
-      key_down(4);    expect("Shift+F1 = F2: shift break, F2 make", x"AA" & x"3C");
-      key_up(4);  expect("F2 break, shift make again", x"BC" & x"2A");
+      key_down(4);    expect("Shift+F1 = Shift+F1: F1 make, Shift stays", x"3B");
+      key_up(4);  expect("F1 break", x"BB");
       key_up(15); expect("left shift break", x"AA");
+
+      key_down(61);   nothing("MEGA alone");
+      key_down(4);    expect("MEGA+F1 = F2", x"3C");
+      key_up(4);  expect("F2 break", x"BC");
+      key_down(15);   expect("MEGA, left shift make", x"2A");
+      key_down(68);   expect("MEGA+Shift+F9 = Shift+F10", x"44");
+      key_up(68); expect("F10 break, Shift stays", x"C4");
+      key_up(15); expect("left shift break", x"AA");
+      key_up(61); nothing("MEGA released");
 
       key_down(73);   expect("cursor up make", x"E0" & x"48");
       key_up(73); expect("cursor up break", x"E0" & x"C8");

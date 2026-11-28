@@ -26,12 +26,13 @@
 -- Shift+- = _, Shift+@ = {, Shift+* = }.
 --   RUN/STOP and ESC = Esc, CTRL = Ctrl, ALT = Alt, NO SCROLL = Scroll Lock, RESTORE = Delete,
 --   INST/DEL = Backspace, CLR/HOME = Home, the cursor keys = the arrows.
---   F1 F3 F5 F7 F9 F11 = F1 F3 F5 F7 F9 F11; with Shift F2 F4 F6 F8 F10 F12, as on their
---   keycaps: the PC sees the Shift released while that key is down. The same way Shift+INST/DEL
---   = Insert and Shift+CLR/HOME = End. F13 (the mouse's right button, pc_mouse.vhd) and HELP
---   (the menu) send nothing.
+--   F1 F3 F5 F7 F9 F11 = F1 F3 F5 F7 F9 F11, with Shift as a PC's (Shift+F1 = Shift+F1);
+--   with MEGA F2 F4 F6 F8 F10 F12, with the PC's Shift as the shift keys are (MEGA+Shift+F1 =
+--   Shift+F2), so every Shift+Fn is reachable. Shift+INST/DEL = Insert and Shift+CLR/HOME =
+--   End: the PC sees the Shift released while that key is down. F13 (the mouse's right
+--   button, pc_mouse.vhd) and HELP (the menu) send nothing.
 --   MEGA is a Fn key: MEGA+cursor up/down = Page Up/Down, MEGA+cursor left/right = Home/End,
---   MEGA+INST/DEL = Delete, MEGA+TAB = Caps Lock.
+--   MEGA+INST/DEL = Delete, MEGA+TAB = Caps Lock, MEGA+F1/F3/.../F11 = F2/F4/.../F12.
 --   CAPS LOCK sends nothing: it is the turbo switch (mega65.vhd: down = the CPU at 33 MHz).
 --   SHIFT LOCK holds the left Shift, as on the MEGA65.
 -- A held key repeats (typematic, default 500 ms then 10.9 per second; command F3 sets it);
@@ -173,10 +174,6 @@ architecture synthesis of pc_keyboard is
    -- keycap is a graphic: Shift+- _, Shift+@ {, Shift+* }, Shift+GBP |, Shift+arrow up ~
    constant C_SHIFT : t_map := (
        0 => M_UP   & "1" & x"70",   -- INST       -> Insert
-       3 => M_UP   & "0" & x"0A",   -- F8
-       4 => M_UP   & "0" & x"06",   -- F2
-       5 => M_UP   & "0" & x"0C",   -- F4
-       6 => M_UP   & "0" & x"0B",   -- F6
       19 => M_DOWN & "0" & x"3D",   -- 6: &       -> Shift+7
       24 => M_UP   & "0" & x"52",   -- 7: '
       27 => M_DOWN & "0" & x"46",   -- 8: (       -> Shift+9
@@ -194,14 +191,18 @@ architecture synthesis of pc_keyboard is
       54 => M_DOWN & "0" & x"0E",   -- arrow up: ~ -> Shift+`
       57 => M_UP   & "0" & x"0E",   -- arrow left -> `
       59 => M_DOWN & "0" & x"52",   -- 2: "       -> Shift+'
-      68 => M_UP   & "0" & x"09",   -- F10
-      69 => M_UP   & "0" & x"07",   -- F12
       others => C_NONE);
 
    -- With MEGA (Fn)
    constant C_FN : t_map := (
        0 => M_AS & "1" & x"71",   -- Delete
        2 => M_AS & "1" & x"69",   -- End
+       3 => M_AS & "0" & x"0A",   -- F8  (MEGA+F7; with Shift: Shift+F8)
+       4 => M_AS & "0" & x"06",   -- F2  (MEGA+F1)
+       5 => M_AS & "0" & x"0C",   -- F4  (MEGA+F3)
+       6 => M_AS & "0" & x"0B",   -- F6  (MEGA+F5)
+      68 => M_AS & "0" & x"09",   -- F10 (MEGA+F9)
+      69 => M_AS & "0" & x"07",   -- F12 (MEGA+F11)
        7 => M_AS & "1" & x"7A",   -- Page Down
       73 => M_AS & "1" & x"7D",   -- Page Up
       65 => M_AS & "0" & x"58",   -- Caps Lock (MEGA+TAB)
