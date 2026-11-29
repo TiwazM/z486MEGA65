@@ -46,6 +46,14 @@ PATCHES = {
         ("        3'd3: target_mhz = 7'd56;",
          "        3'd3: target_mhz = 7'd33;     // MEGA65: CAPS LOCK's speed (was 56)"),
     ],
+    # joystick.v: its analog input is the core's joystick ramp (mega65.vhd, joy_ramp.vhd), not a
+    # stick with a noisy centre: the axes come from it whenever it is off centre, and from the
+    # directions (none, in Ramp mode: centre) when it is at 0. MiSTer's switch took the analog
+    # input only after a deflection past 60 of 128 and kept the d-pad's centre until then.
+    "z486_MiSTer/src/soc/joystick.v": [
+        ("      if(ana_1_activity)  use_dpad1 <= 1'b0;\n      else if(dig_1[3:0]) use_dpad1 <= 1'b1;\n",
+         "      use_dpad1 <= ~|ana_1;               // MEGA65: the ramp, whenever off centre\n"),
+    ],
     # system.sv: the last I/O read (port, the byte it returned) and the last write, for the debug
     # snapshot (mega65.vhd, qmon.py status): a polling loop shows the port it waits on. The byte
     # is taken the clock after io_read, when the peripheral has registered it (iobus_adapter.sv).

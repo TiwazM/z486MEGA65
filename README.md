@@ -73,7 +73,8 @@ plays games from the CD era. The current version is **v0.4** (see
   - Amiga mouse (or a mouSTer in Amiga mode without that): F13 is the right
     button
 - Game port joystick on port 2 with up to three buttons. The second fire button
-  can be on pin 9 (C64GS style) or pin 5, set in the menu.
+  can be on pin 9 (C64GS style) or pin 5, set in the menu. A ramp makes the
+  digital stick's axes move gradually, for flight games.
 
 **Core**
 - Menu on HELP: floppies, internal drive, hard disk, CD-ROM, real floppy
@@ -269,6 +270,15 @@ printed on the MEGA65's keycaps:
   A calibration made with "Timed" leaves Jazz reading the centred stick as
   pushed, so its menus ignore the keys: set the Joystick menu to "Off", answer
   Jazz's questions with the keys, set it back, and calibrate again with "Count".
+- **Axes** (Joystick menu): a digital stick gives each axis only three positions,
+  one end, centre and the other end, so steering in flight games (Wing
+  Commander III, TIE Fighter) is all or nothing. With "Ramp 0.35 s" or "Ramp
+  0.7 s" a held direction moves the axis towards its end over that time, and a
+  released one goes back to centre in 0.1 s ("Snap to centre": at once): a tap
+  steers a little, holding steers fully. The ends and centre stay where they
+  were, so a game's calibration works the same. "Digital" (the default) is the
+  stick as it is, for games that want quick moves. The DOS program `INPUT.COM`
+  (`tools/dos`, on the test CD `z486test.iso`) shows the axes as a game reads them.
 
 ## Gravis Ultrasound
 

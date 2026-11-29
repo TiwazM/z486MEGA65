@@ -379,12 +379,15 @@ constant C_MENU_RF_ORIG       : natural := 58;  -- the VGA's own refresh (57: 60
 constant C_MENU_JOY_P5        : natural := 65;  -- the game port's fire 2 on pin 5 (64: pin 9)
 constant C_MENU_JOY_OFF       : natural := 66;  -- no joystick on the game port (201h reads FFh)
 constant C_MENU_JOY_COUNT     : natural := 71;  -- the game port counts reads (70: timed, the default)
-constant C_MENU_SND_SB        : natural := 77;  -- Sound: the SB16 alone (no Gravis Ultrasound)
-constant C_MENU_SND_GUS       : natural := 78;  -- Sound: the GUS alone (79: both, the default)
-constant C_MENU_GUSV_FULL     : natural := 83;  -- GUS volume: full (84: -6 dB, the default)
-constant C_MENU_GUSV_12       : natural := 85;  -- GUS volume: -12 dB
-constant C_MENU_NET           : natural := 88;  -- the NE2000 and the Ethernet port (default off)
-constant C_MENU_RESET         : natural := 91;  -- momentary: m2m-rom.asm resets through the CSR
+constant C_MENU_JOY_RAMP      : natural := 76;  -- the axes from the ramp, 0.35 s (75: Digital, the default)
+constant C_MENU_JOY_RAMP_SLOW : natural := 77;  -- the axes from the ramp, 0.7 s
+constant C_MENU_JOY_SNAP      : natural := 79;  -- with a ramp: back to centre at once (default off)
+constant C_MENU_SND_SB        : natural := 85;  -- Sound: the SB16 alone (no Gravis Ultrasound)
+constant C_MENU_SND_GUS       : natural := 86;  -- Sound: the GUS alone (87: both, the default)
+constant C_MENU_GUSV_FULL     : natural := 91;  -- GUS volume: full (92: -6 dB, the default)
+constant C_MENU_GUSV_12       : natural := 93;  -- GUS volume: -12 dB
+constant C_MENU_NET           : natural := 96;  -- the NE2000 and the Ethernet port (default off)
+constant C_MENU_RESET         : natural := 99;  -- momentary: m2m-rom.asm resets through the CSR
 
 -- The internal floppy drive as a PC drive writes (fdd_phys.vhd); false: a read-only build
 constant C_FDD_WRITE          : boolean := true;
@@ -430,6 +433,9 @@ signal eth_tx_addr            : std_logic_vector(10 downto 0);
 signal eth_tx_data            : std_logic_vector(7 downto 0);
 signal eth_tx_busy            : std_logic;
 signal main_joy_dig           : std_logic_vector(7 downto 0);    -- the game port's joystick
+signal main_joy_ana           : std_logic_vector(15 downto 0);   -- its axes from the ramp, {y, x}
+signal main_joy_ramp_on       : std_logic;
+signal main_joy_dirs          : std_logic_vector(3 downto 0);
 signal main_joy_b2            : std_logic := '0';
 signal main_joy_b3            : std_logic := '0';
 -- port 2's fire and directions (4: fire, 3: up, 2: down, 1: left, 0: right; '1' = pressed),
@@ -809,6 +815,7 @@ component z486_mega65 is
       ps2_mouse_clk_out  : out   std_logic;
       ps2_mouse_data_out : out   std_logic;
       joy_dig            : in    std_logic_vector(7 downto 0);
+      joy_ana            : in    std_logic_vector(15 downto 0);
       joy_off            : in    std_logic;
       joy_count          : in    std_logic;
       sb_enable          : in    std_logic;
@@ -1242,6 +1249,8 @@ begin
          ps2_mouse_clk_in   => main_mouse_dev_clk,
          ps2_mouse_data_in  => main_mouse_dev_dat,
          joy_dig            => main_joy_dig,
+         -- the axes from the ramp (joy_ramp.vhd; centre while the menu's "Axes" is Digital)
+         joy_ana            => main_joy_ana,
          -- "Joystick: Off": the game port without a stick, as a PC with none plugged in (the
          -- MEGA65 can't tell a released digital stick from an empty port, and DOS Quake, finding
          -- one, stops to calibrate it with its prompts off screen)
@@ -1564,7 +1573,29 @@ begin
       end if;
    end process p_main_joy;
 
-   main_joy_dig <= '0' & main_joy_b3 & main_joy_b2 & main_joy_deb;
+   -- The menu's "Axes": Digital (the default), the directions straight to the game port; or a
+   -- ramp (joy_ramp.vhd): the axes move towards a held direction's end in 0.35 or 0.7 s and back
+   -- to centre in 0.1 s ("Snap to centre": at once), through joystick.v's analog input (which
+   -- z486_sources.py makes take it whenever it is off centre); the directions then don't reach
+   -- the game port, the buttons do.
+   main_joy_ramp_on <= main_osm_control_i(C_MENU_JOY_RAMP) or main_osm_control_i(C_MENU_JOY_RAMP_SLOW);
+
+   i_joy_ramp : entity work.joy_ramp
+      port map (
+         clk_i    => main_clk,
+         tick_i   => main_joy_ms,
+         enable_i => main_joy_ramp_on,
+         slow_i   => main_osm_control_i(C_MENU_JOY_RAMP_SLOW),
+         snap_i   => main_osm_control_i(C_MENU_JOY_SNAP),
+         up_i     => main_joy_deb(3),
+         down_i   => main_joy_deb(2),
+         left_i   => main_joy_deb(1),
+         right_i  => main_joy_deb(0),
+         ana_o    => main_joy_ana
+      ); -- i_joy_ramp
+
+   main_joy_dirs <= "0000" when main_joy_ramp_on = '1' else main_joy_deb(3 downto 0);
+   main_joy_dig  <= '0' & main_joy_b3 & main_joy_b2 & main_joy_deb(4) & main_joy_dirs;
 
    -- A mouse on joystick port 1 as the PC's PS/2 mouse, always there (the BIOS waits for good
    -- for a mouse that does not answer). Not reset with the PC either.

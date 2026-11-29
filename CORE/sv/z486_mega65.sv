@@ -107,6 +107,8 @@ module z486_mega65 #(
     // The game port (201h): joystick 1, digital, active high (MiSTer's layout: 0 right, 1 left,
     // 2 down, 3 up, 4..7 buttons 1..4); a 4-button joystick, joystick 2 absent
     input  wire  [7:0] joy_dig,
+    input  wire [15:0] joy_ana,            // its axes from the ramp (mega65.vhd, joy_ramp.vhd):
+                                           // {y, x} signed, 0 = centre (then the directions)
     input  wire        joy_off,            // joystick 1 absent too: the game port reads FFh
     input  wire        joy_count,          // the axes count 201h reads (MiSTer's "Count 6+256")
                                            // instead of time (the IBM formula): the menu's Timing
@@ -446,7 +448,7 @@ system #(
                                             // joystick 1 too with the menu's "Joystick: Off"
     .joystick_dig_1      ({6'd0, joy_dig}),
     .joystick_dig_2      (14'd0),
-    .joystick_ana_1      (16'd0),          // no stick movement: the axes follow the directions
+    .joystick_ana_1      (joy_ana),        // the ramp's axes; 0 (Digital): the directions
     .joystick_ana_2      (16'd0),
     .joystick_mode       (3'd1),           // 4 buttons: buttons 3 and 4 are joystick 1's
     .joystick_timed      (joy_count ? 2'd3 : 2'd0), // Count 6+256 or Timed (static: the menu)

@@ -1105,7 +1105,9 @@ CFG_SIGSET      SYSCALL(enter, 1)
 ; The menu's layout version (config.vhd): change it with every change of the
 ; menu lines. At most 3 characters (CFG_SIGCHECK's buffer).
 CFG_SIG_KEY     .ASCII_W "menu"
-CFG_SIG_VAL     .ASCII_W "26"                   ; 26: "Network card" (94 lines);
+CFG_SIG_VAL     .ASCII_W "27"                   ; 27: the joystick's "Axes" and
+                                                ; "Snap to centre" (102 lines);
+                                                ; 26: "Network card" (94 lines);
                                                 ; 25: the joystick's "Timing" (93
                                                 ; lines); 24: "GUS volume" in the "Sound"
                                                 ; submenu (88 lines); 23: the "Sound" submenu: SB16,
@@ -1254,9 +1256,10 @@ SDD_DEVSEL      .BLOCK  2                       ; SAVE_DEVSEL's
 #include "cdimage_vars.asm"
 
 ; The menu heap (Megamiga hard rule 11): the menu structure plus OPTM_HEAP;
-; for this 94-line menu: 20 + 945 item characters + 1 + 5 x 94 (the line
+; for this 102-line menu: 20 + 1004 item characters + 1 + 5 x 102 (the line
 ; arrays and the dependency array) + 1 + (8 submenus + 4 manual loads + 1) x
-; 26 (SCR$OSM_O_DX) = 1775 words (the 93-line one before "Network card":
+; 26 (SCR$OSM_O_DX) = 1874 words (the 94-line one before the joystick's
+; "Axes": 1775; the 93-line one before "Network card":
 ; 1756; the 88-line one before the joystick's
 ; "Timing": 1707; the 82-line one before "GUS volume": 1642;
 ; the 75-line one with the Gravis
@@ -1275,7 +1278,7 @@ SDD_DEVSEL      .BLOCK  2                       ; SAVE_DEVSEL's
 ; corruption", error code 000D; with 832, the 46-line one 107: 006B; the
 ; 46-line one needed 939 of 960, before the "Refresh" submenu).
 ; The rest of the heap is the file browser's.
-MENU_HEAP_SIZE  .EQU 1792
+MENU_HEAP_SIZE  .EQU 1920
 
 #ifndef RELEASE
 HEAP_SIZE       .EQU 0
@@ -1283,7 +1286,9 @@ HEAP            .BLOCK 1
 #else
 ; HEAP + MENU_HEAP_SIZE + HEAP_SIZE must stay below VAR$STACK_START -
 ; STACK_SIZE (check HEAP and VAR$STACK_START in m2m-rom.lis)
-HEAP_SIZE       .EQU 17819                      ; (17883 before MENU_HEAP_SIZE
+HEAP_SIZE       .EQU 17691                      ; (17819 before MENU_HEAP_SIZE
+                                                ; grew by 128 to 1920: the same end;
+                                                ; 17883 before MENU_HEAP_SIZE
                                                 ; grew by 64 to 1792: the same end;
                                                 ; 17947 before MENU_HEAP_SIZE
                                                 ; grew by 64 to 1728: the same end;
