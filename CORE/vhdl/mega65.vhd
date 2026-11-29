@@ -617,7 +617,7 @@ signal main_kbd_tx_ready      : std_logic;
 signal main_kbd_rx_valid      : std_logic;
 signal main_kbd_rx_data       : std_logic_vector(7 downto 0);
 signal main_dbg_kbd           : std_logic_vector(31 downto 0);   -- pc_keyboard.vhd's readout
--- Keys typed from outside (C_DEV_PC_CTL 0x0050, qmon.py type): QNICE pushes set-1 bytes into
+-- Keys typed from outside (C_DEV_PC_CTL 0x0050): QNICE pushes set-2 bytes into
 -- a FIFO; the keyboard's line takes them while the MEGA65 keyboard has been quiet for 2 ms
 signal qnice_kin_push         : std_logic := '0';
 signal qnice_kin_we_d         : std_logic := '0';
@@ -2606,9 +2606,9 @@ begin
    --                requests, errors, the last status, ID fields, data fields, CRC errors, writes,
    --                the last ID (C:H, R:N), the buffer's cylinder and flags, the head and state,
    --                the PLL's cell, the index period (100 us), the buffer's slots, the request
-   --    0x0050      write: bits 7..0 = a byte for the PC's keyboard line (set 1, as
-   --                pc_keyboard.vhd sends: make, break = make + 80h, E0 prefixes), typed from
-   --                outside (qmon.py type); read: the bytes still in its FIFO (16 hold)
+   --    0x0050      write: bits 7..0 = a byte for the PC's keyboard line (set 2, which the
+   --                8042 translates: make, break = F0h make, E0 prefixes), typed from
+   --                outside; read: the bytes still in its FIFO (16 hold)
    --    0x1000..1FFF read: the log (p_main_dbg), entry n at 0x1000 + n mod 4096
    --    0x2000..2FFF read: the IDE trace (p_main_trace), event n at 0x2000 + 8 * (n mod 512):
    --                its sequence number, milliseconds, then the event (pc_mgmt.vhd) in four
