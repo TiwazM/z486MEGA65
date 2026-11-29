@@ -16,12 +16,13 @@ z486 relies on:
   callbacks and memory layout `CORE/m2m-rom/m2m-rom.asm` follows.
 
 `M2M/QNICE` is a git submodule: TiwazM/QNICE-FPGA, branch `z486`, pinned to
-**`613b8d2`**: johansmolinski/QNICE-FPGA's `fat32-fastseek` at `78aeaac` (the
-commit Megamiga `main` pins) plus upstream QNICE-FPGA's FAT32 end-of-chain fix
-(its commit `5ed2100a`, issue 204), from v0.4.1. Up to v0.4 the submodule was
-johansmolinski/QNICE-FPGA at `78aeaac` itself. That fork's later
-`fat32-fastseek` commits (the FILE_MAP fast path, from 11-03) are not in
-`z486` yet.
+**`ddcd7a3`**: johansmolinski/QNICE-FPGA's `fat32-fastseek` (up to `e519791`, its FILE_MAP
+fast path with direct SD buffer reads) merged with upstream QNICE-FPGA's FAT32
+end-of-chain fix (its commit `5ed2100a`, issue 204), from v0.4.1. Both fixed
+the broken-long-name stack leak in `FAT32$DIR_LIST`; the merge keeps
+upstream's version, which also looks at the entry that broke the sequence
+again. Up to v0.4 the submodule was johansmolinski/QNICE-FPGA at `78aeaac`
+(the commit Megamiga `main` pins).
 
 `tools/megamiga-CORE-R6.xpr` is Megamiga's `CORE/CORE-R6.xpr` at the same
 commit: `tools/gen_xpr.py` takes the framework's file list and settings from it.
@@ -51,6 +52,12 @@ Rules (Megamiga's):
     M2M counted it in keyboard scans, which our menu loop (both SD slots, the
     drives, the serial monitor in `HANDLE_CORE_IO`) makes much slower than the
     0.5 s and 12 per second it was tuned for.
+  - `fat32-fastmap` (`M2M/rom/sdcards.asm`, `SDC$MOUNT`): after a slot's
+    FAT32 mount the handle gets `FAT32$DEV_DIRECT` = 1, so `FAT32$FILE_MAP`
+    (mounting a disk or CD image) reads the FAT through the slot controller's
+    buffer registers instead of one call per byte. The slot's byte read
+    selects that controller and leaves it selected. The QNICE side is
+    Johan Smolinski's MegaX change, in the submodule from v0.4.1.
 - `.xpr` SFType values: only `VHDL2008`, `SVerilog` or none (anything else
   makes Vivado crash on project open).
 - To update: copy Megamiga's `M2M/` again (tracked files only), move the

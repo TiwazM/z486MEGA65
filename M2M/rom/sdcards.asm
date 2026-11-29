@@ -232,8 +232,18 @@ _SDCM_F         MOVE    R1, R5
                 MOVE    @R2, @R3                ; tried at this generation
                 MOVE    R9, @R6
                 CMP     0, R9
-                RBRA    _SDCM_RET, Z
-                MOVE    0, @R1                  ; failed: not mounted (word 0),
+                RBRA    _SDCM_FAIL, !Z
+                ; M2M-UPSTREAM fat32-fastmap (z486 2026-11-29): the slot's
+                ; byte read (_SDC_RY0/1) selects this slot's controller and
+                ; leaves it selected, so FAT32$FILE_MAP may read the sector
+                ; buffer through IO$SD_DATA_POS / IO$SD_DATA after it, as
+                ; FAT32$MOUNT_SD allows for QNICE's own SD card (FAT32$MOUNT
+                ; clears FAT32$DEV_DIRECT)
+                MOVE    R1, R4
+                ADD     FAT32$DEV_DIRECT, R4
+                MOVE    1, @R4
+                RBRA    _SDCM_RET, 1
+_SDCM_FAIL      MOVE    0, @R1                  ; failed: not mounted (word 0),
                 MOVE    R1, R4                  ; blocks only, and the buffer
                 ADD     FAT32$DEV_BUFFERED_FDH, R4 ; is owned by nobody
                 MOVE    0, @R4
