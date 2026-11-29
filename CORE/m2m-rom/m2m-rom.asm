@@ -913,6 +913,13 @@ CUSTOM_MSG      XOR     R8, R8
 ;   D dddd wwww aaaa nnnn    read n words at a (0x8000..0x8FFF) of device d,
 ;                            4K window w
 ;   P dddd wwww aaaa vvvv    write v at a of device d, window w
+;   Z dddd wwww aaaa pppp    read p pixels of three bytes from a of device d,
+;                            window w (a word's low byte first, on into the
+;                            next windows), run-length coded: one line of
+;                            eight hex digits per run, the pixel's three
+;                            bytes and the run's length (01..FF), no
+;                            separators (a screenshot off the scaler's
+;                            buffer in a fraction of D's time)
 ; Reads answer as the monitor's M D does (lines "AAAA: WWWW ..." of eight
 ; words); every command ends with "QMON> ", a broken one after "?". Any other
 ; byte is ignored. The Shell's device and window are put back afterwards.
@@ -936,6 +943,8 @@ HANDLE_CORE_IO  SYSCALL(enter, 1)
                 RBRA    _HCIO_DEV, Z
                 CMP     0x0050, R6              ; 'P'
                 RBRA    _HCIO_DEV, Z
+                CMP     0x005A, R6              ; 'Z'
+                RBRA    _HCIO_DEV, Z
                 RBRA    _HCIO_RET, 1
 
 _HCIO_DEV       RSUB    SER_HEX4, 1             ; the device
@@ -947,6 +956,8 @@ _HCIO_DEV       RSUB    SER_HEX4, 1             ; the device
                 MOVE    R2, @R0
                 MOVE    M2M$RAMROM_4KWIN, R0
                 MOVE    R8, @R0
+                CMP     0x005A, R6
+                RBRA    _HCIO_RLE, Z
                 CMP     0x0044, R6
                 RBRA    _HCIO_WR, !Z            ; 'P': on as 'W'
 
@@ -982,6 +993,68 @@ _HCIO_WR        RSUB    SER_HEX4, 1             ; the address
                 RBRA    _HCIO_ERR, !C
                 MOVE    R8, @R2
                 RBRA    _HCIO_OK, 1
+
+_HCIO_RLE       RSUB    SER_HEX4, 1             ; the address
+                RBRA    _HCIO_ERR, !C
+                MOVE    R8, R2                  ; R2: the word's address
+                RSUB    SER_HEX4, 1             ; the pixels
+                RBRA    _HCIO_ERR, !C
+                MOVE    R8, R3                  ; R3: pixels left
+                CMP     0, R3
+                RBRA    _HCIO_OK, Z
+                XOR     R7, R7                  ; R7: 0 = the low byte is next
+                SYSCALL(crlf, 1)
+                RSUB    _HCIO_GETP, 1
+_HCIO_RLE1      MOVE    R12, R9                 ; a run begins: R9, R10 its
+                MOVE    R1, R10                 ; pixel, R11 its length
+                XOR     R11, R11
+_HCIO_RLE2      ADD     1, R11
+                SUB     1, R3
+                RBRA    _HCIO_RLE3, Z           ; the last pixel
+                RSUB    _HCIO_GETP, 1
+                CMP     R12, R9
+                RBRA    _HCIO_RLE3, !Z
+                CMP     R1, R10
+                RBRA    _HCIO_RLE3, !Z
+                CMP     255, R11
+                RBRA    _HCIO_RLE2, !Z
+_HCIO_RLE3      MOVE    R9, R8                  ; the run: bytes 0 and 1,
+                SYSCALL(puthex, 1)
+                MOVE    R10, R8                 ; byte 2 and the length
+                SWAP    R8, R8
+                OR      R11, R8
+                SYSCALL(puthex, 1)
+                CMP     0, R3
+                RBRA    _HCIO_RLE1, !Z
+                RBRA    _HCIO_OK, 1
+
+; the next pixel -> R12 (bytes 0 and 1, byte 0 high), R1 (byte 2)
+_HCIO_GETP      RSUB    _HCIO_GETB, 1
+                MOVE    R0, R12
+                SWAP    R12, R12
+                RSUB    _HCIO_GETB, 1
+                OR      R0, R12
+                RSUB    _HCIO_GETB, 1
+                MOVE    R0, R1
+                RET
+
+; the next byte -> R0; R2, R7 on, at the window's end into the next (R1 used)
+_HCIO_GETB      MOVE    @R2, R0
+                CMP     0, R7
+                RBRA    _HCIO_GB_HI, !Z
+                AND     0x00FF, R0
+                MOVE    1, R7
+                RET
+_HCIO_GB_HI     SWAP    R0, R0
+                AND     0x00FF, R0
+                XOR     R7, R7
+                ADD     1, R2
+                CMP     0x9000, R2
+                RBRA    _HCIO_GB_RET, !Z
+                MOVE    0x8000, R2
+                MOVE    M2M$RAMROM_4KWIN, R1
+                ADD     1, @R1
+_HCIO_GB_RET    RET
 
 _HCIO_ERR       MOVE    SER_ERR, R8
                 SYSCALL(puts, 1)
