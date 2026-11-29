@@ -15,8 +15,13 @@ z486 relies on:
 - `core-io-hook`, `cfg-strings`, `code-banks`, `rom-32k`: the firmware
   callbacks and memory layout `CORE/m2m-rom/m2m-rom.asm` follows.
 
-`M2M/QNICE` is a git submodule: johansmolinski/QNICE-FPGA, branch
-`fat32-fastseek`, pinned to **`78aeaac`**, the commit Megamiga `main` pins.
+`M2M/QNICE` is a git submodule: TiwazM/QNICE-FPGA, branch `z486`, pinned to
+**`613b8d2`**: johansmolinski/QNICE-FPGA's `fat32-fastseek` at `78aeaac` (the
+commit Megamiga `main` pins) plus upstream QNICE-FPGA's FAT32 end-of-chain fix
+(its commit `5ed2100a`, issue 204), from v0.4.1. Up to v0.4 the submodule was
+johansmolinski/QNICE-FPGA at `78aeaac` itself. That fork's later
+`fat32-fastseek` commits (the FILE_MAP fast path, from 11-03) are not in
+`z486` yet.
 
 `tools/megamiga-CORE-R6.xpr` is Megamiga's `CORE/CORE-R6.xpr` at the same
 commit: `tools/gen_xpr.py` takes the framework's file list and settings from it.
