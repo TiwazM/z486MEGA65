@@ -913,6 +913,15 @@ CUSTOM_MSG      XOR     R8, R8
 ;   D dddd wwww aaaa nnnn    read n words at a (0x8000..0x8FFF) of device d,
 ;                            4K window w
 ;   P dddd wwww aaaa vvvv    write v at a of device d, window w
+;   M uuuu <path> CR         mount the image <path> (from the SD card's root,
+;                            up to 159 characters, each within ~10 ms) as
+;                            unit u (0 A:, 1 B:, 2 the hard disk, 3 the
+;                            CD-ROM), as the menu does; "?" if it is not
+;                            there or not an image
+;   E uuuu                   eject unit u
+;   K vvvv                   menu keys v (M2M$KEY_* bits, high active) as if
+;                            newly pressed: KEYB$GETKEY returns them (HELP
+;                            opens the menu, the cursor keys, RETURN ...)
 ;   Z dddd wwww aaaa pppp    read p pixels of three bytes from a of device d,
 ;                            window w (a word's low byte first, on into the
 ;                            next windows), run-length coded: one line of
@@ -945,7 +954,55 @@ HANDLE_CORE_IO  SYSCALL(enter, 1)
                 RBRA    _HCIO_DEV, Z
                 CMP     0x005A, R6              ; 'Z'
                 RBRA    _HCIO_DEV, Z
+                CMP     0x004D, R6              ; 'M'
+                RBRA    _HCIO_MNT, Z
+                CMP     0x0045, R6              ; 'E'
+                RBRA    _HCIO_EJ, Z
+                CMP     0x004B, R6              ; 'K'
+                RBRA    _HCIO_KEY, Z
                 RBRA    _HCIO_RET, 1
+
+_HCIO_KEY       RSUB    SER_HEX4, 1             ; the keys
+                RBRA    _HCIO_ERR, !C
+                MOVE    KEYB_NEWKEYS, R0
+                OR      R8, @R0
+                RBRA    _HCIO_OK, 1
+
+_HCIO_EJ        RSUB    SER_HEX4, 1             ; the unit
+                RBRA    _HCIO_ERR, !C
+                CMP     3, R8
+                RBRA    _HCIO_ERR, N            ; above 3
+                MOVE    R8, R9
+                RSUB    DISK_EJECT, 1
+                RBRA    _HCIO_OK, 1
+
+_HCIO_MNT       RSUB    SER_HEX4, 1             ; the unit
+                RBRA    _HCIO_ERR, !C
+                CMP     3, R8
+                RBRA    _HCIO_ERR, N
+                MOVE    R8, R2                  ; R2: the unit
+                MOVE    SER_PATH, R3            ; R3: the path so far
+                MOVE    R3, R7
+                ADD     SER_PATH_MAX, R7        ; R7: its end (the zero)
+_HCIO_MCH       RSUB    SER_CHAR, 1
+                RBRA    _HCIO_ERR, !C
+                CMP     0x000D, R8              ; CR or LF: the end
+                RBRA    _HCIO_MGO, Z
+                CMP     0x000A, R8
+                RBRA    _HCIO_MGO, Z
+                CMP     R3, R7
+                RBRA    _HCIO_ERR, Z            ; too long
+                MOVE    R8, @R3++
+                RBRA    _HCIO_MCH, 1
+_HCIO_MGO       MOVE    0, @R3
+                RSUB    SDC$HOMEDEV, 1          ; R8: the device handle
+                CMP     0, R9
+                RBRA    _HCIO_ERR, !Z           ; no card
+                MOVE    R2, R9
+                MOVE    SER_PATH, R10
+                RSUB    DISK_AUTO, 1            ; as at the start: the menu
+                RBRA    _HCIO_ERR, !C           ; line shows its name
+                RBRA    _HCIO_OK, 1
 
 _HCIO_DEV       RSUB    SER_HEX4, 1             ; the device
                 RBRA    _HCIO_ERR, !C
@@ -1101,6 +1158,25 @@ _SH4_FOUND      AND     0xFFFD, SR              ; (SHL shifts X in)
                 RET
 _SH4_FAIL       DECRB
                 AND     0xFFFB, SR              ; C = 0
+                RET
+
+; SER_CHAR: a character from the serial port within about 10 ms -> R8.
+; C = 1: OK; C = 0: a timeout. R9..R12 kept.
+SER_CHAR        INCRB
+                MOVE    0xFFFF, R1              ; R1: the timeout
+_SCH_WAIT       MOVE    IO$UART_SRA, R2
+                MOVE    @R2, R2
+                AND     0x0001, R2
+                RBRA    _SCH_GOT, !Z
+                SUB     1, R1
+                RBRA    _SCH_WAIT, !Z
+                DECRB
+                AND     0xFFFB, SR              ; C = 0
+                RET
+_SCH_GOT        MOVE    IO$UART_RHRA, R2
+                MOVE    @R2, R8
+                DECRB
+                OR      0x0004, SR              ; C = 1
                 RET
 
 SER_HEXDIG      .ASCII_W "0123456789ABCDEF"
@@ -1315,6 +1391,9 @@ DAN_PEND        .BLOCK  4
 ; "hdd=")
 HDD_PATH_MAX    .EQU    160
 HDD_PATH        .BLOCK  HDD_PATH_MAX
+; HANDLE_CORE_IO's serial command M: the path to mount
+SER_PATH_MAX    .EQU    159
+SER_PATH        .BLOCK  160
 
 ; SD_DIAG's text and the disk line kept around "<SD card info>" (sd_diag.asm):
 ; taken off the heap (HEAP_SIZE)
