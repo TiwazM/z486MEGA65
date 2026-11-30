@@ -1884,7 +1884,10 @@ begin
    -- the first 1024 entries instead of the last). Started with main_iot_arm(26) ("timer"), kinds
    -- 0 and 1 take the timer and port 61h too: writes to 40-43h and 61h, reads of 40-42h and
    -- 61h (a program waiting on the speaker timer's output or the refresh bit, SpeedSys).
-   -- Started with main_iot_arm(27) ("gus"), kinds 0 and 1 are the Gravis Ultrasound's ports
+   -- Started with main_iot_arm(27) and (26) ("vga", both bits 3 and 4 of 0x0004), kinds 0 and 1
+   -- are the VGA's ports (3B0-3DF, the reads but the input status 3BA/3DA, which drivers poll)
+   -- and the ET4000/W32's (21xx), nothing else: a display driver's mode set, its bank switches.
+   -- Started with main_iot_arm(27) ("gus") alone, kinds 0 and 1 are the Gravis Ultrasound's ports
    -- (240-24F, 340-347; every write, the reads as kind 1), the DMA controllers and the PICs as
    -- above but for the timer's, keyboard's and mouse's interrupts (specific ends of IRQ 0, 1,
    -- 12 and the cascade, mask changes of IRQ 0-2 and 12: Windows' VPICD masks, ends and
@@ -1915,6 +1918,12 @@ begin
                 p = x"00D0" or p = x"0060" or p = x"0064" or
                 p = x"03F5" or p = x"03F7";                -- the floppy's results, DIR
       end function rd_ok;
+      -- the VGA mode (main_iot_arm(27) and (26)): the VGA's ports and the ET4000/W32's
+      function vga_port (p : std_logic_vector(15 downto 0)) return boolean is
+      begin
+         return p(15 downto 4) = x"03B" or p(15 downto 4) = x"03C" or p(15 downto 4) = x"03D" or
+                p(15 downto 8) = x"21";
+      end function vga_port;
       -- the GUS mode (main_iot_arm(27))
       function gus_port (p : std_logic_vector(15 downto 0)) return boolean is
       begin
@@ -2013,10 +2022,12 @@ begin
                ((main_iot_arm(27) = '0' and
                  (wr_ok(main_dbg_io_wr(23 downto 8), main_iot_arm(26)) or
                   pic_ok(main_dbg_io_wr(23 downto 8), main_dbg_io_wr(7 downto 0), main_iot_imr))) or
-                (main_iot_arm(27) = '1' and
+                (main_iot_arm(27) = '1' and main_iot_arm(26) = '0' and
                  (gus_port(main_dbg_io_wr(23 downto 8)) or dma_port(main_dbg_io_wr(23 downto 8)) or
                   pic_gus_ok(main_dbg_io_wr(23 downto 8), main_dbg_io_wr(7 downto 0),
-                             main_iot_imr, main_iot_imr2)))) and
+                             main_iot_imr, main_iot_imr2))) or
+               (main_iot_arm(27) = '1' and main_iot_arm(26) = '1' and
+                vga_port(main_dbg_io_wr(23 downto 8)))) and
                not (main_iot_arm(25) = '1' and (main_dbg_io_wr(23 downto 8) = x"000C" or
                                                 main_dbg_io_wr(23 downto 8) = x"00D8")) then
                main_iot_entry <= std_logic_vector(main_iot_us) & main_dbg_io_wr(23 downto 8) &
@@ -2024,9 +2035,14 @@ begin
                main_iot_we    <= '1';
             elsif main_dbg_io_rd_stb = '1' and
                   ((main_iot_arm(27) = '0' and rd_ok(main_dbg_io_rd(23 downto 8), main_iot_arm(26))) or
-                   (main_iot_arm(27) = '1' and (gus_port(main_dbg_io_rd(23 downto 8)) or
-                                               main_dbg_io_rd(23 downto 8) = x"0008" or
-                                               main_dbg_io_rd(23 downto 8) = x"00D0"))) and
+                   (main_iot_arm(27) = '1' and main_iot_arm(26) = '0' and
+                    (gus_port(main_dbg_io_rd(23 downto 8)) or
+                     main_dbg_io_rd(23 downto 8) = x"0008" or
+                     main_dbg_io_rd(23 downto 8) = x"00D0")) or
+                   (main_iot_arm(27) = '1' and main_iot_arm(26) = '1' and
+                    vga_port(main_dbg_io_rd(23 downto 8)) and
+                    main_dbg_io_rd(23 downto 8) /= x"03DA" and
+                    main_dbg_io_rd(23 downto 8) /= x"03BA")) and
                   main_dbg_io_rd /= main_iot_last_rd and
                   not (main_iot_arm(25) = '1' and (main_dbg_io_rd(23 downto 8) = x"0008" or
                                                    main_dbg_io_rd(23 downto 8) = x"00D0")) then
@@ -2567,7 +2583,8 @@ begin
    --    0x0004      read: the I/O trace's entries written (p_main_iot); write: start it again
    --                (empty, running; bit 0 = stop at the Sound Blaster's first 1 ms DMA wait,
    --                bit 1 = stop when full, bit 2 = quiet: no DMA flip-flop clears or status
-   --                reads, a polling driver's; bit 3 = the timer too; bit 4 = the GUS mode)
+   --                reads, a polling driver's; bit 3 = the timer too; bit 4 = the GUS mode;
+   --                bits 3 and 4 = the VGA mode: only the VGA's and the W32's ports)
    --    0x0005      read: bit 1 = it is running, bit 0 = it has wrapped (1024 or more);
    --                write: stop it
    --    0x0006      bit 0 = the Sound Blaster takes a new DMA command over a stalled transfer
