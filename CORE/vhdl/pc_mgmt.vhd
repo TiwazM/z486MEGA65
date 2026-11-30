@@ -316,7 +316,7 @@ architecture synthesis of pc_mgmt is
    signal b_q         : std_logic_vector(15 downto 0) := (others => '0');
    signal b_ph        : natural range 0 to 7 := 0;
 
-   signal idx         : natural range 0 to 511 := 0;
+   signal idx         : natural range 0 to 1023 := 0;   -- (S_HR_STREAM counts to 514)
    signal cnt         : natural range 0 to C_EJECT_WAIT := 0;
 
    -- this side's bus accesses, sector requests and buffer reads (the CD-ROM's go out instead
@@ -1254,36 +1254,37 @@ begin
                b_ph          <= 0;
                state         <= S_SD_ASK;
 
-            -- 256 words: the low byte, the high byte, then the write (zeros if the card failed)
+            -- 256 words, pipelined, 2 clocks a word: byte address idx out each clock (0..511;
+            -- its byte comes two clocks later), the low byte, then the high byte and the write
+            -- (zeros if the card failed). ide.v moves its buffer pointer on a pulse's trailing
+            -- edge, by the address then: the pulses come every other clock, and F stays one clock
+            -- after the last. disk_sd's checksum sees the addresses 0..511 in order, as before.
+            -- (5 clocks a word before 2026-11-29: 19.3 us a sector at 66 MHz, now 7.7, which the
+            -- PC waits for between sectors.)
             when S_HR_STREAM =>
                pm_address <= C_IDE & x"0F";
-               case b_ph is
-                  when 0 =>
-                     pm_buf_addr <= std_logic_vector(to_unsigned(2 * idx, 9));
-                     b_ph <= 1;
-                  when 1 =>
-                     pm_buf_addr <= std_logic_vector(to_unsigned(2 * idx + 1, 9));
-                     b_ph <= 2;
-                  when 2 =>
-                     i_lo <= buf_rd_i;
-                     b_ph <= 3;
-                  when 3 =>
+               if idx <= 511 then
+                  pm_buf_addr <= std_logic_vector(to_unsigned(idx, 9));
+               end if;
+               if idx >= 2 and idx <= 513 then
+                  if idx mod 2 = 0 then
+                     i_lo <= buf_rd_i;               -- byte idx - 2, a low byte
+                  else
                      if r_ok = '1' then
                         pm_wdata <= buf_rd_i & i_lo;
                      else
                         pm_wdata <= x"0000";
                      end if;
                      pm_write <= '1';
-                     b_ph <= 4;
-                  when others =>
-                     b_ph <= 0;
-                     if idx = 255 then
-                        idx   <= 0;
-                        state <= S_HR_CHK;
-                     else
-                        idx <= idx + 1;
-                     end if;
-               end case;
+                  end if;
+               end if;
+               if idx = 514 then
+                  idx   <= 0;
+                  b_ph  <= 0;
+                  state <= S_HR_CHK;
+               else
+                  idx <= idx + 1;
+               end if;
 
             -- disk_sd's verdict on the copy (two clocks after its last byte): for one that did
             -- not match the ring's checksum the sector comes again, fresh from the card (the

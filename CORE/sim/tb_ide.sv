@@ -177,6 +177,7 @@ module tb_ide #(
     assign q2c = {e_wridx, e_wrblk, e_rddata, e_rdidx, e_rdblk, e_rdwe, e_blk, e_err, e_done,
                   e_busy, e_ready};
     integer eng_reads = 0, eng_blocks = 0, eng_writes = 0, eng_aborts = 0, write_errors = 0;
+    integer eng_waborts = 0;                    // the aborts that ended a write transfer
     integer eng_wblocks = 0, eng_wwait = 0, wr_busy = 200;
     integer preempt_after = -1, err_block = -1, max_ahead = 0;
     integer written [integer];                  // SD block: how many times it was written
@@ -265,7 +266,7 @@ module tb_ide #(
                         end
                     end
                 end
-                if (c2q[2]) eng_aborts++;
+                if (c2q[2]) begin eng_aborts++; eng_waborts++; end
                 repeat (10) @(posedge qclk);
             end
             e_done <= 1; @(posedge qclk); e_done <= 0; e_err <= 0;
@@ -624,12 +625,14 @@ module tb_ide #(
         check(eng_writes - k == 1 && eng_wblocks - sum == 1,
               $sformatf("one sector: %0d SD writes, %0d blocks", eng_writes - k, eng_wblocks - sum));
         // the PC abandons a write of 8 after 3 (a soft reset), then reads: the 3 go to the card,
-        // then the run ends at that block boundary, and the read works
+        // then the run ends at that block boundary, and the read works. The write run's aborts
+        // only: with FAULT, the read's fresh copy may end the read run early too (since the
+        // 2-clock copy, 2026-11-29, the fresh request comes before the run's last block)
         begin
             integer s, w, a0, b0;
             reg [7:0] st2;
             for (s = 0; s < 8; s++) expect_write_lba[blk(6000 + s)] = 6000 + s;
-            a0 = eng_aborts; b0 = eng_wblocks; wr_busy = 3000;
+            a0 = eng_waborts; b0 = eng_wblocks; wr_busy = 3000;
             ata_cmd(8'h30, 6000, 8);
             for (s = 0; s < 3; s++) begin
                 wait_drq("abandoned write");
@@ -643,9 +646,9 @@ module tb_ide #(
             w = 0;
             for (s = 0; s < 3; s++) if (written.exists(blk(6000 + s)) && written[blk(6000 + s)] == 1) w++;
             for (s = 3; s < 8; s++) if (written.exists(blk(6000 + s))) w = -100;
-            check(w == 3 && eng_wblocks - b0 == 3 && eng_aborts - a0 == 1 && write_errors == 0,
-                  $sformatf("an abandoned write: %0d of its 3 sectors on the card (once), %0d blocks, %0d aborts",
-                            w, eng_wblocks - b0, eng_aborts - a0));
+            check(w == 3 && eng_wblocks - b0 == 3 && eng_waborts - a0 == 1 && write_errors == 0,
+                  $sformatf("an abandoned write: %0d of its 3 sectors on the card (once), %0d blocks, %0d write aborts",
+                            w, eng_wblocks - b0, eng_waborts - a0));
         end
         // and the next write still runs
         write_sectors(6100, 4);
