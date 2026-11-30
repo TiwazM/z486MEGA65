@@ -970,15 +970,15 @@ _HCIO_KEY       RSUB    SER_HEX4, 1             ; the keys
 
 _HCIO_EJ        RSUB    SER_HEX4, 1             ; the unit
                 RBRA    _HCIO_ERR, !C
-                CMP     3, R8
-                RBRA    _HCIO_ERR, N            ; above 3
+                CMP     R8, 3                   ; N: R8 > 3 (as HDD_REM_FILE's
+                RBRA    _HCIO_ERR, N            ; length check): above 3
                 MOVE    R8, R9
                 RSUB    DISK_EJECT, 1
                 RBRA    _HCIO_OK, 1
 
 _HCIO_MNT       RSUB    SER_HEX4, 1             ; the unit
                 RBRA    _HCIO_ERR, !C
-                CMP     3, R8
+                CMP     R8, 3                   ; N: above 3
                 RBRA    _HCIO_ERR, N
                 MOVE    R8, R2                  ; R2: the unit
                 MOVE    SER_PATH, R3            ; R3: the path so far
