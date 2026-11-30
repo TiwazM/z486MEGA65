@@ -972,8 +972,23 @@ _HCIO_EJ        RSUB    SER_HEX4, 1             ; the unit
                 RBRA    _HCIO_ERR, !C
                 CMP     R8, 3                   ; N: R8 > 3 (as HDD_REM_FILE's
                 RBRA    _HCIO_ERR, N            ; length check): above 3
+                MOVE    R8, R2                  ; R2: the unit
                 MOVE    R8, R9
                 RSUB    DISK_EJECT, 1
+                MOVE    PC_DEV_DISK, R0         ; its menu line: not loaded
+                ADD     R2, R0                  ; (DISK_AUTO_NAME set it
+                MOVE    M2M$RAMROM_DEV, R1      ; loaded)
+                MOVE    R0, @R1
+                MOVE    M2M$RAMROM_4KWIN, R1
+                MOVE    CRTROM_CSR_4KWIN, @R1
+                MOVE    CRTROM_CSR_STATUS, R1
+                MOVE    CRTROM_CSR_ST_IDLE, @R1
+                MOVE    DAN_PEND, R0            ; no name pending
+                ADD     R2, R0
+                MOVE    0, @R0
+                CMP     2, R2                   ; the hard disk: remembered
+                RBRA    _HCIO_OK, !Z            ; as none, as the menu does
+                RSUB    HDD_REM_NONE, 1
                 RBRA    _HCIO_OK, 1
 
 _HCIO_MNT       RSUB    SER_HEX4, 1             ; the unit
