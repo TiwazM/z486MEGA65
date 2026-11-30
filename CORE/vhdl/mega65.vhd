@@ -628,6 +628,20 @@ signal main_kin_byte          : std_logic_vector(7 downto 0);
 signal main_kin_take          : std_logic;
 signal main_kin_grant         : std_logic := '0';
 signal main_kin_quiet         : natural range 0 to CORE_CLK_SPEED / 500 := 0;
+-- The mouse from outside (C_DEV_PC_CTL 0x0051 motion, 0x0052 buttons): QNICE pushes entries
+-- (buttons 18..16, dy 15..8, dx 7..0) into a FIFO; pc_mouse.vhd adds them to the port's mouse
+signal qnice_min_push         : std_logic := '0';
+signal qnice_min_we_d         : std_logic := '0';
+signal qnice_min_din          : std_logic_vector(23 downto 0) := (others => '0');
+signal qnice_min_btn          : std_logic_vector(2 downto 0) := "000";
+signal qnice_min_count        : std_logic_vector(4 downto 0);
+signal main_min_empty         : std_logic;
+signal main_min_dout          : std_logic_vector(23 downto 0);
+signal main_min_take          : std_logic;
+signal main_mouse_ext_stb     : std_logic := '0';
+signal main_mouse_ext_dx      : std_logic_vector(7 downto 0) := x"00";
+signal main_mouse_ext_dy      : std_logic_vector(7 downto 0) := x"00";
+signal main_mouse_ext_btn     : std_logic_vector(2 downto 0) := "000";
 signal main_ps2k_valid        : std_logic;     -- into ps2_device: the keyboard's or the FIFO's
 signal main_ps2k_data         : std_logic_vector(7 downto 0);
 signal main_ps2k_ready        : std_logic;
@@ -1699,12 +1713,62 @@ begin
          pin5_i          => main_pot1_y_i,             -- and middle (a mouSTer's activepotlines)
          key_num_i       => main_kb_key_num_i,
          key_pressed_n_i => main_kb_key_pressed_n_i,
+         ext_stb_i       => main_mouse_ext_stb,
+         ext_dx_i        => main_mouse_ext_dx,
+         ext_dy_i        => main_mouse_ext_dy,
+         ext_btn_i       => main_mouse_ext_btn,
          tx_valid_o      => main_mouse_tx_valid,
          tx_data_o       => main_mouse_tx_data,
          tx_ready_i      => main_mouse_tx_ready,
          rx_valid_i      => main_mouse_rx_valid,
          rx_data_i       => main_mouse_rx_data
       ); -- i_pc_mouse
+
+   -- The mouse from outside (C_DEV_PC_CTL 0x0051/0x0052): one entry per clock into pc_mouse
+   i_min_fifo : xpm_fifo_async
+      generic map (
+         FIFO_MEMORY_TYPE    => "distributed",
+         FIFO_WRITE_DEPTH    => 16,
+         WRITE_DATA_WIDTH    => 24,
+         READ_DATA_WIDTH     => 24,
+         READ_MODE           => "fwft",
+         FIFO_READ_LATENCY   => 0,
+         WR_DATA_COUNT_WIDTH => 5,
+         CDC_SYNC_STAGES     => 2,
+         USE_ADV_FEATURES    => "0004"     -- wr_data_count only
+      )
+      port map (
+         rst           => qnice_rst_i,
+         wr_clk        => qnice_clk_i,
+         wr_en         => qnice_min_push,
+         din           => qnice_min_din,
+         wr_data_count => qnice_min_count,
+         rd_clk        => main_clk,
+         rd_en         => main_min_take,
+         dout          => main_min_dout,
+         empty         => main_min_empty,
+         sleep         => '0',
+         injectsbiterr => '0',
+         injectdbiterr => '0'
+      ); -- i_min_fifo
+
+   main_min_take <= not main_min_empty;
+
+   p_main_min : process (main_clk)
+   begin
+      if rising_edge(main_clk) then
+         main_mouse_ext_stb <= '0';
+         if main_min_empty = '0' then
+            main_mouse_ext_stb <= '1';
+            main_mouse_ext_dx  <= main_min_dout(7 downto 0);
+            main_mouse_ext_dy  <= main_min_dout(15 downto 8);
+            main_mouse_ext_btn <= main_min_dout(18 downto 16);
+         end if;
+         if main_rst = '1' then
+            main_mouse_ext_btn <= "000";
+         end if;
+      end if;
+   end process p_main_min;
 
    i_ps2_mouse : entity work.ps2_device
       generic map (
@@ -2626,6 +2690,11 @@ begin
    --    0x0050      write: bits 7..0 = a byte for the PC's keyboard line (set 2, which the
    --                8042 translates: make, break = F0h make, E0 prefixes), typed from
    --                outside; read: the bytes still in its FIFO (16 hold)
+   --    0x0051      write: the PC's PS/2 mouse moves by bits 7..0 (dx, right +) and 15..8 (dy, up
+   --                +), signed counts, as if the port's mouse had (pc_mouse.vhd adds them);
+   --                read: the entries still in its FIFO (16 hold)
+   --    0x0052      write: bits 2..0 = the buttons held from outside (left, right, middle),
+   --                added to the port's mouse's until written again
    --    0x1000..1FFF read: the log (p_main_dbg), entry n at 0x1000 + n mod 4096
    --    0x2000..2FFF read: the IDE trace (p_main_trace), event n at 0x2000 + 8 * (n mod 512):
    --                its sequence number, milliseconds, then the event (pc_mgmt.vhd) in four
@@ -2663,6 +2732,11 @@ begin
                qnice_iot_arm(24) <= not qnice_dev_data_i(0);
             elsif qnice_dev_addr_i = x"0000050" then
                qnice_kin_byte <= qnice_dev_data_i(7 downto 0);
+            elsif qnice_dev_addr_i = x"0000051" then
+               qnice_min_din <= "00000" & qnice_min_btn & qnice_dev_data_i;
+            elsif qnice_dev_addr_i = x"0000052" then
+               qnice_min_btn <= qnice_dev_data_i(2 downto 0);
+               qnice_min_din <= "00000" & qnice_dev_data_i(2 downto 0) & x"0000";
             end if;
          end if;
          -- one push per write to 0x0050, however long the write holds (high one full clock,
@@ -2674,6 +2748,15 @@ begin
          else
             qnice_kin_we_d <= '0';
             qnice_kin_push <= '0';
+         end if;
+         -- one entry per write to 0x0051 or 0x0052, as for the keyboard
+         if qnice_dev_ce_i = '1' and qnice_dev_we_i = '1' and qnice_dev_id_i = C_DEV_PC_CTL and
+            (qnice_dev_addr_i = x"0000051" or qnice_dev_addr_i = x"0000052") then
+            qnice_min_we_d <= '1';
+            qnice_min_push <= not qnice_min_we_d;
+         else
+            qnice_min_we_d <= '0';
+            qnice_min_push <= '0';
          end if;
          if qnice_rst_i = '1' then
             qnice_pc_roms_ok(0) <= '0';
@@ -2740,6 +2823,7 @@ begin
              qnice_phys_snap(255 - 16 * k downto 240 - 16 * k));
       end loop;
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000050", x"00" & "000" & qnice_kin_count);
+      put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000051", x"00" & "000" & qnice_min_count);
       put(v_ctl and qnice_dev_addr_i(27 downto 12) = x"0001", "0000" & qnice_dbg_log_q);
       for k in 0 to 5 loop
          put(v_ctl and qnice_dev_addr_i(27 downto 12) = x"0002" and v_word = k,
