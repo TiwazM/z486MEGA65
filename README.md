@@ -5,7 +5,7 @@ A port of [z486_MiSTer](https://github.com/nand2mario/z486_MiSTer), nand2mario's
 to the MEGA65 R6.
 
 It runs at 66 MHz, boots DOS, Windows 3.11 to 98, OS/2 Warp 4 and Linux, and
-plays games from the CD era. The current version is **v0.4** (see
+plays games from the CD era. The current version is **v0.4.1** (see
 [Releases](https://github.com/TiwazM/z486MEGA65/releases)).
 
 ## Features
@@ -51,7 +51,8 @@ plays games from the CD era. The current version is **v0.4** (see
   [Network](#network))
 
 **Disks**
-- IDE hard disk from an image file on the SD card
+- IDE hard disk from an image file on the SD card (DOS reads it at about
+  11 MB/s)
 - Floppy drives A: and B: from image files, swapped from the menu
 - ATAPI CD-ROM drive:
   - ISO images, raw BIN images, and BIN/CUE discs, including multiple files,

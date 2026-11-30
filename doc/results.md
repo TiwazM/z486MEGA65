@@ -301,6 +301,24 @@ load web pages, and IE 3 downloads files from a plain-http server on the LAN. Wi
 Microsoft Networks, NetBEUI and IPX/SPX installed, IE 3 stopped with a fatal exception 0E in
 IFSMGR; with only the NE2000 and TCP/IP it runs.
 
+v0.4.1 (2026-11-29 and 11-30, each build incremental from the one before): v041r added the
+joystick ramp (88.0 % slices; on the board the ramp works with `INPUT.COM` and in Wing Commander
+III), v041f the QNICE FAT32 fast image mapping (firmware only, through `build_r6.sh patch`: a 2 GB
+hard disk image mounts in 2-3 s, a CD image almost at once; v0.4 took about 20 s on 4 KB clusters),
+and v041d pc_mgmt's sector copy into ide.v at 2 clocks a word instead of 5 (19.3 -> 7.7 us a
+sector at 66 MHz, which the PC waits for between sectors): main_clk +0.488 ns (+0.188 at the
+implementation target), hdmi_clk +0.132 ns, qnice_clk +0.260 ns, hold +0.024 ns, routing complete;
+97.5K LUTs (72.5 %), 88.17 % slices, block RAM 335/364. Released as v0.4.1.
+
+On the board with v041d (2026-11-30): SpeedSys 4.78 under MS-DOS 6.22 reads linear at 11,168 KB/s
+(v022n: 8,917) and buffered at 11,722 KB/s (9,549), random access 0.45 ms (v022n under MS-DOS
+7.10: 0.36; v022c under 6.22: 0.42), hard drive speed 1564.64 (v022n: 1902.18; v022c: 1684.85);
+PIOTEST 24 MB in 6 passes with nothing wrong, REP INSD 4,149 KB/s (3,856 before the
+change), REP INSW 3,477 (3,270): PIOTEST mostly times its own verify. Five copies of a file match
+with `fc /b`; DSL 4.4.10's hard disk install (CD reads while the hard disk writes) runs through
+and DSL boots from the hard disk; in Windows 95 a Wing Commander III CD copies to the hard disk in
+4-5 minutes and `fc /b` finds a ~400 MB file identical; many remounts and soft resets.
+
 ## Builds
 
 The whole core at **64 MHz** with the disks (floppies A: and B:, the IDE hard
