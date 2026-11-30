@@ -126,7 +126,7 @@ On the Gravis Ultrasound: Second Reality, DOOM, Wing Commander III, Gabriel
 Knight (music and speech), TIE Fighter, XTC-Play and Open Cubic Player in DOS,
 MOD4WIN in Windows 95.
 Benchmarks: Chris's 3D Benchmark 43.3 (25.9 fps), SpeedSys 4.78 (CPU 23.19,
-hard drive 1902), PC Player Benchmark 13.7 fps, Superscape 49.5 fps.
+hard drive 2059, linear read 11.5 MB/s), PC Player Benchmark 13.7 fps, Superscape 49.5 fps.
 
 Ultima Underworld 2 wants its Sound Blaster Pro option with a Pro in
 `BLASTER` (`SET BLASTER=A220 I5 D1 T4` before it starts): with its Sound
@@ -400,7 +400,8 @@ its frames to the network; here the core does that itself.
 - The MEGA65's own software can leave the SD cards in SPI mode before the core
   starts: the back card when the internal slot is empty, both cards after
   MEGAFLASH has read them. A card stays in SPI mode until it loses power, and
-  the PC's disks then run about 40 % slower. `<SD card info>` shows it ("SPI
+  the PC's hard disk then reads at about 2.7 MB/s instead of 11.5 (SpeedSys's
+  linear read). `<SD card info>` shows it ("SPI
   25 MHz", "re-insert for native"). Take the card out and put it back in: it
   comes back native at once, also at a DOS prompt with the PC running from it
   (not while it writes).

@@ -319,6 +319,15 @@ with `fc /b`; DSL 4.4.10's hard disk install (CD reads while the hard disk write
 and DSL boots from the hard disk; in Windows 95 a Wing Commander III CD copies to the hard disk in
 4-5 minutes and `fc /b` finds a ~400 MB file identical; many remounts and soft resets.
 
+The v0.4.1 `.cor` flashed with MEGAFLASH starts from flash (2026-11-30). MEGAFLASH leaves the back
+card in SPI mode (`<SD card info>`: "SPI 25 MHz, re-insert for native"), and SpeedSys under
+Windows 95's MS-DOS 7.10 then reads linear at 2,749 KB/s (buffered 10,055, random access 0.53 ms,
+hard drive speed 1433.28). The card re-inserted (native 4-bit, 50 MHz), the same run (fast test,
+read at track 56 of 520): linear 11,488 KB/s, buffered 11,999 KB/s, random access 0.39 ms, hard
+drive speed **2059.31**, against v022n's 8,917, 9,549, 0.36 ms and 1902.18 under the same DOS.
+Under MS-DOS 6.22 the reads were about the same, so its slower random access (0.45 ms) is the likely
+reason for that run's lower index (1564.64).
+
 ## Builds
 
 The whole core at **64 MHz** with the disks (floppies A: and B:, the IDE hard
