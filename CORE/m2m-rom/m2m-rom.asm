@@ -914,7 +914,7 @@ CUSTOM_MSG      XOR     R8, R8
 ;                            4K window w
 ;   P dddd wwww aaaa vvvv    write v at a of device d, window w
 ;   M uuuu <path> CR         mount the image <path> (from the SD card's root,
-;                            up to 159 characters, each within ~10 ms) as
+;                            up to 99 characters, each within ~10 ms) as
 ;                            unit u (0 A:, 1 B:, 2 the hard disk, 3 the
 ;                            CD-ROM), as the menu does; "?" if it is not
 ;                            there or not an image
@@ -1002,6 +1002,21 @@ _HCIO_MGO       MOVE    0, @R3
                 MOVE    SER_PATH, R10
                 RSUB    DISK_AUTO, 1            ; as at the start: the menu
                 RBRA    _HCIO_ERR, !C           ; line shows its name
+                MOVE    SER_NTAB, R0            ; the name into the unit's own
+                ADD     R2, R0                  ; buffer: DISK_AUTO_NAME keeps
+                MOVE    @R0, R9                 ; a pointer, and SER_PATH is the
+                MOVE    SER_PATH, R8            ; next command's
+                SYSCALL(strcpy, 1)
+                MOVE    R9, R8
+                MOVE    R2, R9
+                RSUB    DISK_AUTO_NAME, 1
+                CMP     2, R2                   ; the hard disk: remembered as
+                RBRA    _HCIO_OK, !Z            ; the menu does (HDD_REM_FILE),
+                MOVE    SER_PATH, R8            ; the next start mounts it
+                MOVE    HDD_PATH, R9
+                SYSCALL(strcpy, 1)
+                MOVE    HDD_KEY, R8
+                RSUB    CFGS_SET, 1
                 RBRA    _HCIO_OK, 1
 
 _HCIO_DEV       RSUB    SER_HEX4, 1             ; the device
@@ -1179,6 +1194,7 @@ _SCH_GOT        MOVE    IO$UART_RHRA, R2
                 OR      0x0004, SR              ; C = 1
                 RET
 
+SER_NTAB        .DW     SER_N0, SER_N1, SER_N2, SER_N3
 SER_HEXDIG      .ASCII_W "0123456789ABCDEF"
 SER_COLON       .ASCII_W ": "
 SER_SPACE       .ASCII_W " "
@@ -1392,8 +1408,12 @@ DAN_PEND        .BLOCK  4
 HDD_PATH_MAX    .EQU    160
 HDD_PATH        .BLOCK  HDD_PATH_MAX
 ; HANDLE_CORE_IO's serial command M: the path to mount
-SER_PATH_MAX    .EQU    159
-SER_PATH        .BLOCK  160
+SER_PATH_MAX    .EQU    99
+SER_PATH        .BLOCK  100
+SER_N0          .BLOCK  100                     ; the mounted names per unit
+SER_N1          .BLOCK  100                     ; (DISK_AUTO_NAME's pointers)
+SER_N2          .BLOCK  100
+SER_N3          .BLOCK  100
 
 ; SD_DIAG's text and the disk line kept around "<SD card info>" (sd_diag.asm):
 ; taken off the heap (HEAP_SIZE)
