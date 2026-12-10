@@ -1,6 +1,7 @@
 -- tb_pc_mouse_ext: pc_mouse.vhd's motion and buttons from outside (ext_stb_i, ext_dx_i,
 -- ext_dy_i, ext_btn_i; mega65.vhd's C_DEV_PC_CTL 0x0051/0x0052). The PC enables the mouse (F4),
--- then dx +10, dy -5 come from outside: a packet 08 0A FB; then the left button: 09 00 00.
+-- then dx +10, dy -5 come from outside: a packet 28 0A FB (bit 5 is dy's sign, bit 3 always
+-- set); then the left button: 09 00 00.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
