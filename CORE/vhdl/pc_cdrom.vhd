@@ -257,9 +257,7 @@ architecture synthesis of pc_cdrom is
       um := resize(unsigned(m), 32);
       us := resize(unsigned(s), 32);
       uf := resize(unsigned(f), 32);
-      return shift_left(um, 12) + shift_left(um, 8) + shift_left(um, 7) + shift_left(um, 4) +
-             shift_left(um, 2) + shift_left(us, 6) + shift_left(us, 3) + shift_left(us, 1) +
-             us + uf - 150;
+      return resize(um * 4500, 32) + resize(us * 75, 32) + uf - 150;
    end function msf_lba;
 
    type t_state is (
@@ -267,7 +265,7 @@ architecture synthesis of pc_cdrom is
       S_INIT,
       S_RST1, S_RST2,
       S_CMD0, S_CMD1, S_CMD2, S_CMD3, S_CMD,
-      S_BLK, S_POP, S_SCSI, S_MSEL,
+      S_BLK, S_POP, S_SCSI, S_MSEL, S_END, S_PMSF,
       S_CHUNK, S_STREAM, S_WALK, S_SKIP, S_TAIL, S_CHK, S_SD_ASK, S_SD_WAIT, S_REGS,
       S_WREGS, S_BUS_W, S_BUS_R,
       S_TR, S_TLD,
@@ -354,8 +352,32 @@ architecture synthesis of pc_cdrom is
    signal w_a         : unsigned(9 downto 0) := (others => '0');
    signal rd_lba      : unsigned(31 downto 0) := (others => '0');
    signal rd_cnt      : unsigned(31 downto 0) := (others => '0');
-   signal rd_d        : unsigned(31 downto 0) := (others => '0');
    signal rd_p        : unsigned(31 downto 0) := (others => '0');
+
+   -- a sector's byte in the virtual image, for READ and the streamer alike (p_mx, in DSPs):
+   -- mx_p = mx_a * mx_b + mx_c (mod 2^32), two clocks after the operands. mx_a is below the
+   -- file's sectors (S_RD0 and S_PL check), fewer than 2^21 in a file of 4 GB at most
+   signal mx_a        : unsigned(23 downto 0) := (others => '0');   -- the sectors into the file
+   signal mx_b        : unsigned(11 downto 0) := (others => '0');   -- the sector size
+   signal mx_c        : unsigned(31 downto 0) := (others => '0');   -- the file's first byte
+   signal mx_p        : unsigned(31 downto 0) := (others => '0');
+
+   -- PLAY AUDIO MSF's two addresses through one M:S:F -> LBA (S_SCSI the start, S_PMSF the end)
+   signal msf_q       : unsigned(31 downto 0);
+
+   -- how a command ends (fail, finish; S_END): the sense data by number
+   constant E_OK      : natural := 0;
+   constant E_SEEK    : natural := 1;     -- done, DSC
+   constant E_NODISC  : natural := 2;     -- 2/3Ah  NOT READY, MEDIUM NOT PRESENT
+   constant E_MEDIUM  : natural := 3;     -- 3/11h  MEDIUM ERROR, unrecovered read error
+   constant E_OPCODE  : natural := 4;     -- 5/20h  ILLEGAL REQUEST, invalid command
+   constant E_RANGE   : natural := 5;     -- 5/21h  LBA out of range
+   constant E_FIELD   : natural := 6;     -- 5/24h  invalid field in the packet
+   constant E_SEQ     : natural := 7;     -- 5/2Ch  command sequence error
+   constant E_SAVE    : natural := 8;     -- 5/39h  saving parameters not supported
+   constant E_MODE    : natural := 9;     -- 5/64h  illegal mode for this track
+   constant E_UA      : natural := 10;    -- 6/28h  UNIT ATTENTION, a new disc
+   signal e_code      : natural range 0 to 10 := 0;
 
    -- the sense data (s_*) and the response's parameters (r_*)
    signal s_key       : std_logic_vector(3 downto 0) := (others => '0');
@@ -440,7 +462,6 @@ architecture synthesis of pc_cdrom is
    signal p_idx       : unsigned(7 downto 0) := (others => '0');
    signal pl_bv       : std_logic := '0';       -- pl_byte is pl_lba's
    signal pl_byte     : unsigned(31 downto 0) := (others => '0');
-   signal pl_d        : unsigned(31 downto 0) := (others => '0');
    signal pl_have     : std_logic := '0';       -- pl_card is in the buffer
    signal pl_card     : unsigned(31 downto 0) := (others => '0');
    signal pl_off      : unsigned(9 downto 0) := (others => '0');
@@ -469,6 +490,130 @@ architecture synthesis of pc_cdrom is
       return unsigned(e(k + 1)) & unsigned(e(k));
    end function ew;
 
+   -- The responses' fixed bytes (p_gen adds the others), in block RAM: 000h IDENTIFY PACKET
+   -- DEVICE, 200h INQUIRY, 240h REQUEST SENSE, 260h READ CAPACITY, 280h + 32 pg MODE SENSE's
+   -- page pg (0 01h, 1 0Dh, 2 0Eh, 3 2Ah), 300h + 32 pg its changeable values; 3FFh: 0
+   type t_gen_rom is array (0 to 1023) of std_logic_vector(7 downto 0);
+
+   function gen_rom_init return t_gen_rom is
+      variable r : t_gen_rom := (others => x"00");
+      variable w : std_logic_vector(15 downto 0);
+   begin
+      for p in 0 to 511 loop
+         w := ident(p / 2);
+         if p mod 2 = 0 then
+            r(p) := w(7 downto 0);
+         else
+            r(p) := w(15 downto 8);
+         end if;
+      end loop;
+      r(16#200#) := x"05";                       -- a CD-ROM
+      r(16#201#) := x"80";                       -- removable
+      r(16#203#) := x"21";
+      r(16#204#) := x"1F";                       -- 36 bytes
+      for p in 8 to 35 loop
+         r(16#200# + p) := std_logic_vector(to_unsigned(character'pos(C_INQ(p - 7)), 8));
+      end loop;
+      r(16#240#) := x"70";                       -- fixed format, current
+      r(16#247#) := x"0A";
+      r(16#266#) := x"08";                       -- 2048 bytes a sector
+      for pg in 0 to 3 loop
+         for q in 0 to 31 loop
+            r(16#280# + 32 * pg + q) := mode_page(pg, q);
+            if q < 2 then                        -- the changeable: the volumes, nothing else
+               r(16#300# + 32 * pg + q) := mode_page(pg, q);
+            elsif pg = 2 and (q = 8 or q = 10) then
+               r(16#300# + 32 * pg + q) := x"0F";   -- channel selects 4 bits, volumes 8
+            elsif pg = 2 and (q = 9 or q = 11) then
+               r(16#300# + 32 * pg + q) := x"FF";
+            end if;
+         end loop;
+      end loop;
+      return r;
+   end function gen_rom_init;
+
+   -- byte a of src's response: its place in the ROM (9..0), and for MODE SENSE's page 0Eh
+   -- bytes 8..11 (MODE SELECT's values): 10 set, 12..11 which
+   function gen_addr(a : unsigned(8 downto 0); src : t_src; m10, chg : std_logic;
+                     page : std_logic_vector(5 downto 0)) return unsigned is
+      variable p   : natural range 0 to 511;
+      variable q   : natural range 0 to 511;
+      variable hdr : natural range 0 to 8;
+      variable pg  : natural range 0 to 3;
+      variable r   : unsigned(12 downto 0);
+   begin
+      p := to_integer(a);
+      r := to_unsigned(16#3FF#, 13);
+      case src is
+         when G_IDENT =>
+            r(9 downto 0) := '0' & a;
+         when G_INQ =>
+            if p < 64 then
+               r(9 downto 0) := to_unsigned(16#200# + p, 10);
+            end if;
+         when G_SENSE =>
+            if p < 32 then
+               r(9 downto 0) := to_unsigned(16#240# + p, 10);
+            end if;
+         when G_CAP =>
+            if p < 32 then
+               r(9 downto 0) := to_unsigned(16#260# + p, 10);
+            end if;
+         when G_MODE =>                          -- the pages after the header (p_gen's)
+            if m10 = '1' then
+               hdr := 8;
+            else
+               hdr := 4;
+            end if;
+            if p >= hdr then
+               q := p - hdr;
+               if page = "111111" then
+                  if q < 8 then
+                     pg := 0;
+                  elsif q < 16 then
+                     pg := 1;
+                     q := q - 8;
+                  elsif q < 32 then
+                     pg := 2;
+                     q := q - 16;
+                  else
+                     pg := 3;
+                     q := q - 32;
+                  end if;
+               else
+                  case page is
+                     when "000001" => pg := 0;
+                     when "001101" => pg := 1;
+                     when "001110" => pg := 2;
+                     when others   => pg := 3;
+                  end case;
+               end if;
+               if q < 32 then
+                  if chg = '1' then
+                     r(9 downto 0) := to_unsigned(16#300# + 32 * pg + q, 10);
+                  else
+                     r(9 downto 0) := to_unsigned(16#280# + 32 * pg + q, 10);
+                     if pg = 2 and q >= 8 and q <= 11 then
+                        r(10) := '1';
+                        r(12 downto 11) := to_unsigned(q - 8, 2);
+                     end if;
+                  end if;
+               end if;
+            end if;
+         when others =>
+            null;
+      end case;
+      return r;
+   end function gen_addr;
+
+   signal gen_rom     : t_gen_rom := gen_rom_init;
+   attribute rom_style : string;
+   attribute rom_style of gen_rom : signal is "block";
+   signal g_a         : unsigned(9 downto 0);   -- x_a's place (no initial value: block RAM)
+   signal g_vol       : std_logic := '0';       -- x_a is one of page 0Eh's port values
+   signal g_vsel      : unsigned(1 downto 0) := "00";
+   signal g_rom       : std_logic_vector(7 downto 0);
+
 begin
 
    sd_req_o   <= req;
@@ -477,6 +622,16 @@ begin
    tab_addr_o <= std_logic_vector(t_addr);
    cd_stat_o  <= pl_ast & std_logic_vector(h_lba(23 downto 0)) & std_logic_vector(st_under) &
                  "00" & std_logic_vector(st_low);
+
+   msf_q <= msf_lba(cdb(6), cdb(7), cdb(8)) when state = S_PMSF else
+            msf_lba(cdb(3), cdb(4), cdb(5));
+
+   p_mx : process (clk_i)
+   begin
+      if rising_edge(clk_i) then
+         mx_p <= resize(mx_a * mx_b, 32) + mx_c;
+      end if;
+   end process p_mx;
 
    i_audio : entity work.cd_audio
       generic map (
@@ -509,43 +664,21 @@ begin
    -- takes them from the table)
    ---------------------------------------------------------------------------------------------
 
+   g_rom <= gen_rom(to_integer(g_a));          -- (g_a: x_a's, on the same clock)
+
    p_gen : process (all)
       variable p    : natural range 0 to 511;
-      variable q    : natural range 0 to 511;
       variable hdr  : natural range 0 to 8;
-      variable pg   : natural range 0 to 3;
-      variable w    : std_logic_vector(15 downto 0);
       variable last : unsigned(31 downto 0);
    begin
       p := to_integer(x_a);
-      g_byte <= x"00";
+      g_byte <= g_rom;
       case x_src is
-         when G_IDENT =>
-            w := ident(p / 2);
-            if p mod 2 = 0 then
-               g_byte <= w(7 downto 0);
-            else
-               g_byte <= w(15 downto 8);
-            end if;
-
          when G_SENSE =>                         -- fixed format, current
             case p is
-               when 0      => g_byte <= x"70";
                when 2      => g_byte <= x"0" & r_key;
-               when 7      => g_byte <= x"0A";
                when 12     => g_byte <= r_asc;
                when 13     => g_byte <= r_ascq;
-               when others => null;
-            end case;
-
-         when G_INQ =>
-            case p is
-               when 0      => g_byte <= x"05";   -- a CD-ROM
-               when 1      => g_byte <= x"80";   -- removable
-               when 3      => g_byte <= x"21";
-               when 4      => g_byte <= x"1F";   -- 36 bytes
-               when 8 to 35 =>
-                  g_byte <= std_logic_vector(to_unsigned(character'pos(C_INQ(p - 7)), 8));
                when others => null;
             end case;
 
@@ -556,7 +689,6 @@ begin
                when 1      => g_byte <= std_logic_vector(last(23 downto 16));
                when 2      => g_byte <= std_logic_vector(last(15 downto 8));
                when 3      => g_byte <= std_logic_vector(last(7 downto 0));
-               when 6      => g_byte <= x"08";
                when others => null;
             end case;
 
@@ -604,7 +736,7 @@ begin
                   end if;
             end case;
 
-         when G_MODE =>                          -- the header, then the pages
+         when G_MODE =>                          -- the header, then the pages (the ROM)
             if r_m10 = '1' then
                hdr := 8;
             else
@@ -623,54 +755,16 @@ begin
                      g_byte <= x"70";            -- no disc
                   end if;
                end if;
-            else
-               q := p - hdr;
-               if r_page = "111111" then
-                  if q < 8 then
-                     pg := 0;
-                  elsif q < 16 then
-                     pg := 1;
-                     q := q - 8;
-                  elsif q < 32 then
-                     pg := 2;
-                     q := q - 16;
-                  else
-                     pg := 3;
-                     q := q - 32;
-                  end if;
-               else
-                  case r_page is
-                     when "000001" => pg := 0;
-                     when "001101" => pg := 1;
-                     when "001110" => pg := 2;
-                     when others   => pg := 3;
-                  end case;
-               end if;
-               w(7 downto 0) := mode_page(pg, q);
-               if pg = 2 and q >= 8 and q <= 11 then
-                  if r_chg = '1' then            -- channel selects 4 bits, volumes 8
-                     if q = 8 or q = 10 then
-                        w(7 downto 0) := x"0F";
-                     else
-                        w(7 downto 0) := x"FF";
-                     end if;
-                  else
-                     case q is
-                        when 8      => w(7 downto 0) := v_sel0;
-                        when 9      => w(7 downto 0) := v_vol0;
-                        when 10     => w(7 downto 0) := v_sel1;
-                        when others => w(7 downto 0) := v_vol1;
-                     end case;
-                  end if;
-                  g_byte <= w(7 downto 0);
-               elsif r_chg = '1' and q >= 2 then
-                  g_byte <= x"00";               -- nothing else can be changed
-               else
-                  g_byte <= w(7 downto 0);
-               end if;
+            elsif g_vol = '1' then               -- page 0Eh's ports
+               case g_vsel is
+                  when "00"   => g_byte <= v_sel0;
+                  when "01"   => g_byte <= v_vol0;
+                  when "10"   => g_byte <= v_sel1;
+                  when others => g_byte <= v_vol1;
+               end case;
             end if;
 
-         when others =>
+         when others =>                          -- IDENTIFY, INQUIRY: the ROM
             null;
       end case;
    end process p_gen;
@@ -724,46 +818,27 @@ begin
       variable v_c     : unsigned(31 downto 0);
       variable v_left  : unsigned(31 downto 0);
       variable v_word  : std_logic_vector(15 downto 0);
+      variable v_xa    : unsigned(8 downto 0);    -- x_a's next value (g_a follows it)
+      variable v_ga    : unsigned(12 downto 0);
       variable v_k     : unsigned(7 downto 0);
       variable v_n     : unsigned(7 downto 0);
       variable v_t     : unsigned(15 downto 0);
       variable v_in    : unsigned(11 downto 0);
       variable v_seek  : boolean;                 -- a SEEK moved h_lba this clock
 
-      -- CHECK CONDITION: the sense data, ERR and the sense key, the end
-      procedure fail(k : std_logic_vector(3 downto 0); asc, ascq : std_logic_vector(7 downto 0)) is
+      -- CHECK CONDITION (e: E_NODISC .. E_UA): the sense data, ERR and the sense key, the end
+      -- (S_END; until 2026-12-10 each of the 40-odd callers set the registers itself)
+      procedure fail(e : natural range 0 to 10) is
       begin
-         s_key  <= k;
-         s_asc  <= asc;
-         s_ascq <= ascq;
-         if k = x"5" then
-            w_err <= k & "0100";                 -- ILLEGAL REQUEST: ABRT too
-         else
-            w_err <= k & "0000";
-         end if;
-         w_cnt   <= x"03";                       -- interrupt reason IO + CoD
-         w_words <= x"0000";
-         w_st    <= C_ST_ERR;
-         phase   <= P_NONE;
-         idx     <= 0;
-         w_ret   <= S_REL;
-         state   <= S_WREGS;
+         e_code <= e;
+         state  <= S_END;
       end procedure fail;
 
       -- the command is done: no sense data
       procedure finish is
       begin
-         s_key   <= x"0";
-         s_asc   <= x"00";
-         s_ascq  <= x"00";
-         w_err   <= x"00";
-         w_cnt   <= x"03";
-         w_words <= x"0000";
-         w_st    <= C_ST_OK;
-         phase   <= P_NONE;
-         idx     <= 0;
-         w_ret   <= S_REL;
-         state   <= S_WREGS;
+         e_code <= E_OK;
+         state  <= S_END;
       end procedure finish;
 
       -- n bytes to the PC from src, then the end
@@ -841,6 +916,7 @@ begin
    begin
       if rising_edge(clk_i) then
          v_seek       := false;
+         v_xa         := x_a;
          mgmt_read_o  <= '0';
          mgmt_write_o <= '0';
          d_start      <= '0';
@@ -1272,6 +1348,36 @@ begin
                      b_ph <= 0;
                end case;
 
+            -- the command's end (fail, finish): the sense data, then the registers
+            when S_END =>
+               case e_code is
+                  when E_NODISC => s_key <= x"2"; s_asc <= x"3A";
+                  when E_MEDIUM => s_key <= x"3"; s_asc <= x"11";
+                  when E_OPCODE => s_key <= x"5"; s_asc <= x"20";
+                  when E_RANGE  => s_key <= x"5"; s_asc <= x"21";
+                  when E_FIELD  => s_key <= x"5"; s_asc <= x"24";
+                  when E_SEQ    => s_key <= x"5"; s_asc <= x"2C";
+                  when E_SAVE   => s_key <= x"5"; s_asc <= x"39";
+                  when E_MODE   => s_key <= x"5"; s_asc <= x"64";
+                  when E_UA     => s_key <= x"6"; s_asc <= x"28";
+                  when others   => s_key <= x"0"; s_asc <= x"00";
+               end case;
+               s_ascq <= x"00";
+               case e_code is
+                  when E_OK     => w_err <= x"00"; w_st <= C_ST_OK;
+                  when E_SEEK   => w_err <= x"00"; w_st <= C_ST_SEEK;
+                  when E_NODISC => w_err <= x"20"; w_st <= C_ST_ERR;
+                  when E_MEDIUM => w_err <= x"30"; w_st <= C_ST_ERR;
+                  when E_UA     => w_err <= x"60"; w_st <= C_ST_ERR;
+                  when others   => w_err <= x"54"; w_st <= C_ST_ERR;   -- ILLEGAL REQUEST: ABRT too
+               end case;
+               w_cnt   <= x"03";                    -- interrupt reason IO + CoD
+               w_words <= x"0000";
+               phase   <= P_NONE;
+               idx     <= 0;
+               w_ret   <= S_REL;
+               state   <= S_WREGS;
+
             ----------------------------------------------------------------------------------
             -- the packet's command
             ----------------------------------------------------------------------------------
@@ -1281,12 +1387,12 @@ begin
                v_alloc := to_integer(unsigned(cdb(7)) & unsigned(cdb(8)));   -- the 10-byte ones'
                if ua = '1' and cdb(0) /= x"12" and cdb(0) /= x"03" then
                   ua <= '0';
-                  fail(x"6", x"28", x"00");          -- UNIT ATTENTION: a new disc
+                  fail(E_UA);          -- UNIT ATTENTION: a new disc
                else
                   case cdb(0) is
                      when x"00" =>                   -- TEST UNIT READY
                         if m_present = '0' then
-                           fail(x"2", x"3A", x"00");
+                           fail(E_NODISC);
                         else
                            finish;
                         end if;
@@ -1306,7 +1412,7 @@ begin
 
                      when x"12" =>                   -- INQUIRY (no vital product data)
                         if cdb(1)(0) = '1' then
-                           fail(x"5", x"24", x"00");
+                           fail(E_FIELD);
                         else
                            send(G_INQ, n32(nmin(36, to_integer(unsigned(cdb(4))))));
                         end if;
@@ -1336,9 +1442,9 @@ begin
                            r_chg <= '0';
                         end if;
                         if cdb(2)(7 downto 6) = "11" then
-                           fail(x"5", x"39", x"00");   -- saved values: not supported
+                           fail(E_SAVE);   -- saved values: not supported
                         elsif v_plen = 0 then
-                           fail(x"5", x"24", x"00");
+                           fail(E_FIELD);
                         else
                            send(G_MODE, n32(nmin(v_nat, v_alloc)));
                         end if;
@@ -1382,7 +1488,7 @@ begin
                            pl_ast   <= C_AS_PLAY;
                            finish;
                         else
-                           fail(x"5", x"2C", x"00");   -- command sequence error
+                           fail(E_SEQ);   -- command sequence error
                         end if;
 
                      when x"4E" =>                   -- STOP PLAY/SCAN
@@ -1391,7 +1497,7 @@ begin
 
                      when x"25" =>                   -- READ CAPACITY
                         if m_present = '0' then
-                           fail(x"2", x"3A", x"00");
+                           fail(E_NODISC);
                         else
                            send(G_CAP, n32(8));
                         end if;
@@ -1407,9 +1513,9 @@ begin
                         end if;
                         stop_play(C_AS_NONE);
                         if m_present = '0' then
-                           fail(x"2", x"3A", x"00");
+                           fail(E_NODISC);
                         elsif ('0' & v_lba) + ('0' & v_cnt) > ('0' & m_cap) then
-                           fail(x"5", x"21", x"00");   -- beyond the disc
+                           fail(E_RANGE);   -- beyond the disc
                         elsif v_cnt = 0 then
                            finish;
                         else
@@ -1425,14 +1531,14 @@ begin
                         v_lba := unsigned(cdb(2)) & unsigned(cdb(3)) & unsigned(cdb(4)) &
                                  unsigned(cdb(5));   -- FFh start: Media Player seeks to a
                         if m_present = '0' then      -- track, reads where it is, plays there)
-                           fail(x"2", x"3A", x"00");
+                           fail(E_NODISC);
                         elsif v_lba >= m_cap then
-                           fail(x"5", x"21", x"00"); -- past the lead-out
+                           fail(E_RANGE); -- past the lead-out
                         else
                            h_lba  <= v_lba;
                            v_seek := true;
-                           finish;
-                           w_st   <= C_ST_SEEK;
+                           e_code <= E_SEEK;         -- done, DSC
+                           state  <= S_END;
                         end if;
 
                      when x"43" =>                   -- READ TOC (the format: byte 2, or the
@@ -1456,10 +1562,10 @@ begin
                            v_t := to_unsigned(C_T_LBA, 16) + shift_left(resize(v_k, 16), 2);
                         end if;
                         if m_present = '0' then
-                           fail(x"2", x"3A", x"00");
+                           fail(E_NODISC);
                         elsif v_fmt = x"0" and cdb(6) /= x"AA" and
                               unsigned(cdb(6)) > unsigned(m_last) then
-                           fail(x"5", x"24", x"00");
+                           fail(E_FIELD);
                         elsif v_fmt = x"0" then
                            r_toc   <= 0;
                            r_tbase <= v_t(11 downto 0);
@@ -1476,7 +1582,7 @@ begin
                            r_nat <= to_unsigned(10, 16);
                            send(G_TOC, n32(nmin(12, v_alloc)));
                         else
-                           fail(x"5", x"24", x"00");
+                           fail(E_FIELD);
                         end if;
 
                      when x"42" =>                   -- READ SUB-CHANNEL
@@ -1488,7 +1594,7 @@ begin
                            pl_ast <= C_AS_NONE;      -- reported once
                         end if;
                         if m_present = '0' then
-                           fail(x"2", x"3A", x"00");
+                           fail(E_NODISC);
                         elsif cdb(2)(6) = '0' then
                            send(G_SUB, n32(nmin(4, v_alloc)));
                         elsif cdb(3) = x"01" then
@@ -1503,7 +1609,7 @@ begin
                         elsif cdb(3) = x"02" or cdb(3) = x"03" then
                            send(G_SUB, n32(nmin(24, v_alloc)));   -- UPC, ISRC: not valid
                         else
-                           fail(x"5", x"24", x"00");
+                           fail(E_FIELD);
                         end if;
 
                      when x"45" | x"A5" =>           -- PLAY AUDIO (10), (12)
@@ -1521,7 +1627,7 @@ begin
                         pa_start <= v_lba;
                         pa_end   <= v_lba + v_cnt;
                         if m_present = '0' then
-                           fail(x"2", x"3A", x"00");
+                           fail(E_NODISC);
                         elsif v_cnt = 0 then
                            finish;
                         else
@@ -1532,28 +1638,27 @@ begin
                         if cdb(3) = x"FF" and cdb(4) = x"FF" and cdb(5) = x"FF" then
                            pa_start <= h_lba;
                         else
-                           pa_start <= msf_lba(cdb(3), cdb(4), cdb(5));
+                           pa_start <= msf_q;        -- cdb 3..5
                         end if;
-                        pa_end <= msf_lba(cdb(6), cdb(7), cdb(8));
                         if m_present = '0' then
-                           fail(x"2", x"3A", x"00");
+                           fail(E_NODISC);
                         else
-                           state <= S_PLAY0;
+                           state <= S_PMSF;
                         end if;
 
                      when x"48" =>                   -- PLAY AUDIO TRACK/INDEX
                         if m_present = '0' then
-                           fail(x"2", x"3A", x"00");
+                           fail(E_NODISC);
                         elsif unsigned(cdb(4)) < unsigned(m_first) or
                               unsigned(cdb(4)) > unsigned(m_last) or
                               unsigned(cdb(7)) < unsigned(cdb(4)) then
-                           fail(x"5", x"24", x"00");
+                           fail(E_FIELD);
                         else
                            state <= S_PTI0;
                         end if;
 
                      when others =>
-                        fail(x"5", x"20", x"00");    -- invalid command
+                        fail(E_OPCODE);    -- invalid command
                   end case;
                end if;
 
@@ -1562,39 +1667,34 @@ begin
             ----------------------------------------------------------------------------------
             when S_RD0 =>
                if lk_ok = '0' then
-                  fail(x"5", x"21", x"00");
+                  fail(E_RANGE);
                elsif e_w(3)(0) = '1' then
-                  fail(x"5", x"64", x"00");          -- an audio track: illegal mode
+                  fail(E_MODE);          -- an audio track: illegal mode
                elsif rd_lba < ew(e_w, 8) or ('0' & rd_lba) + ('0' & rd_cnt) > ('0' & ew(e_w, 10)) then
-                  fail(x"5", x"21", x"00");          -- not in its file (a pregap), past it
+                  fail(E_RANGE);          -- not in its file (a pregap), past it
                else
-                  rd_d  <= rd_lba - ew(e_w, 8);
                   r_ss  <= unsigned(e_w(1)(11 downto 0));
+                  mx_a  <= rd_lba(23 downto 0) - resize(ew(e_w, 8), 24);
+                  mx_c  <= ew(e_w, 14);
                   state <= S_RD1;
                end if;
 
-            when S_RD1 =>                            -- d * sector size: 2048 + 256 + 32 (+ 16)
-               if r_ss = 2048 then
-                  rd_p <= shift_left(rd_d, 11);
+            when S_RD1 =>                            -- the sector size: 2048, 2336, 2352 or 2304
+               if r_ss = 2048 or r_ss = 2336 or r_ss = 2352 then
+                  mx_b <= r_ss;
                else
-                  rd_p <= shift_left(rd_d, 11) + shift_left(rd_d, 8);
+                  mx_b <= to_unsigned(2304, 12);
                end if;
                state <= S_RD2;
 
-            when S_RD2 =>
-               if r_ss = 2352 then
-                  rd_p <= rd_p + shift_left(rd_d, 5) + shift_left(rd_d, 4);
-               elsif r_ss = 2336 then
-                  rd_p <= rd_p + shift_left(rd_d, 5);
-               end if;
+            when S_RD2 =>                            -- (p_mx)
                state <= S_RD3;
 
             when S_RD3 =>
-               rd_p  <= rd_p + ew(e_w, 14);
                state <= S_RD4;
 
-            when S_RD4 =>
-               rd_p  <= rd_p + resize(unsigned(e_w(2)), 32);
+            when S_RD4 =>                            -- + the user data's offset
+               rd_p  <= mx_p + resize(unsigned(e_w(2)), 32);
                state <= S_RD5;
 
             when S_RD5 =>
@@ -1681,17 +1781,22 @@ begin
                pa_end(31 downto 16) <= unsigned(t_q);
                state <= S_PLAY0;
 
+            -- PLAY AUDIO MSF's end (cdb 6..8)
+            when S_PMSF =>
+               pa_end <= msf_q;
+               state  <= S_PLAY0;
+
             ----------------------------------------------------------------------------------
             -- PLAY: the range checked, the start's track found, then it plays (the command is
             -- done at once)
             ----------------------------------------------------------------------------------
             when S_PLAY0 =>
                if pa_end > m_cap then
-                  fail(x"5", x"21", x"00");
+                  fail(E_RANGE);
                elsif pa_start = pa_end then
                   finish;
                elsif pa_start > pa_end then
-                  fail(x"5", x"24", x"00");
+                  fail(E_FIELD);
                else
                   lk_lba <= pa_start;
                   lk_ret <= S_PLAY1;
@@ -1700,9 +1805,9 @@ begin
 
             when S_PLAY1 =>
                if lk_ok = '0' then
-                  fail(x"5", x"21", x"00");
+                  fail(E_RANGE);
                elsif e_w(3)(0) = '0' then
-                  fail(x"5", x"64", x"00");          -- a data track
+                  fail(E_MODE);          -- a data track
                else
                   stop_play(C_AS_NONE);
                   p_w      <= e_w;
@@ -1738,7 +1843,9 @@ begin
                   pl_bv  <= '0';
                   state  <= S_PLZ;
                elsif pl_bv = '0' then
-                  pl_d  <= pl_lba - ew(p_w, 8);
+                  mx_a  <= pl_lba(23 downto 0) - resize(ew(p_w, 8), 24);
+                  mx_b  <= to_unsigned(2352, 12);
+                  mx_c  <= ew(p_w, 14);
                   state <= S_PLC0;
                else
                   pl_rem <= to_unsigned(2352, 12);
@@ -1785,17 +1892,15 @@ begin
                end if;
                pl_cnt <= pl_cnt - 1;
 
-            -- the sector's byte: its file's + (LBA - first) * 2352
+            -- the sector's byte: its file's + (LBA - first) * 2352 (p_mx)
             when S_PLC0 =>
-               pl_byte <= shift_left(pl_d, 11) + shift_left(pl_d, 8);
-               state   <= S_PLC1;
+               state <= S_PLC1;
 
             when S_PLC1 =>
-               pl_byte <= pl_byte + shift_left(pl_d, 5) + shift_left(pl_d, 4);
-               state   <= S_PLC2;
+               state <= S_PLC2;
 
             when S_PLC2 =>
-               pl_byte <= pl_byte + ew(p_w, 14);
+               pl_byte <= mx_p;
                pl_bv   <= '1';
                state   <= S_PL;
 
@@ -1815,12 +1920,12 @@ begin
             when S_PLW =>
                if w_a + 1 >= pl_off then
                   if pl_off /= 0 then
-                     x_a <= w_a(8 downto 0);
+                     v_xa := w_a(8 downto 0);
                   end if;
                   b_ph  <= 0;
                   state <= S_PLB;
                else
-                  x_a <= w_a(8 downto 0);
+                  v_xa := w_a(8 downto 0);
                   w_a <= w_a + 1;
                end if;
 
@@ -1828,10 +1933,10 @@ begin
             when S_PLB =>
                case b_ph is
                   when 0 =>
-                     x_a  <= pl_off(8 downto 0);
+                     v_xa  := pl_off(8 downto 0);
                      b_ph <= 1;
                   when 1 =>
-                     x_a  <= pl_off(8 downto 1) & '1';
+                     v_xa  := pl_off(8 downto 1) & '1';
                      b_ph <= 2;
                   when 2 =>
                      d_lo <= buf_rd_i;
@@ -1927,18 +2032,18 @@ begin
                         state <= S_SKIP;
                      else
                         if x_src = G_DISK then
-                           x_a <= r_off(8 downto 0);
+                           v_xa := r_off(8 downto 0);
                         else
-                           x_a <= x_pos(8 downto 0);
+                           v_xa := x_pos(8 downto 0);
                         end if;
                         t_addr <= r_tbase + resize(x_pos(11 downto 1), 12) - 2;
                         b_ph   <= 1;
                      end if;
                   when 1 =>
                      if x_src = G_DISK then
-                        x_a <= r_off(8 downto 1) & '1';
+                        v_xa := r_off(8 downto 1) & '1';
                      else
-                        x_a <= x_pos(8 downto 1) & '1';
+                        v_xa := x_pos(8 downto 1) & '1';
                      end if;
                      g_lo <= g_byte;
                      b_ph <= 2;
@@ -1993,7 +2098,7 @@ begin
 
             -- a raw sector's bytes after its user data: read in order, not sent
             when S_SKIP =>
-               x_a   <= r_off(8 downto 0);
+               v_xa   := r_off(8 downto 0);
                r_off <= r_off + 1;
                v_in  := rw_in + 1;
                if v_in = r_ss then
@@ -2012,7 +2117,7 @@ begin
 
             -- the rest of a card sector after a block's last word (it goes on there)
             when S_TAIL =>
-               x_a <= w_a(8 downto 0);
+               v_xa := w_a(8 downto 0);
                if w_a = 511 then
                   x_have <= '0';
                   r_next <= '0';
@@ -2026,12 +2131,12 @@ begin
             when S_WALK =>
                if w_a + 1 >= r_off then
                   if r_off /= 0 then
-                     x_a <= w_a(8 downto 0);
+                     v_xa := w_a(8 downto 0);
                   end if;
                   b_ph  <= 0;
                   state <= S_STREAM;
                else
-                  x_a <= w_a(8 downto 0);
+                  v_xa := w_a(8 downto 0);
                   w_a <= w_a + 1;
                end if;
 
@@ -2073,7 +2178,7 @@ begin
 
             when S_SD_ASK =>
                req   <= not req;                     -- lba and cnt were set a clock ago
-               x_a   <= (others => '1');             -- (so that the copy's start at 0 counts)
+               v_xa   := (others => '1');             -- (so that the copy's start at 0 counts)
                state <= S_SD_WAIT;
 
             when S_SD_WAIT =>
@@ -2092,7 +2197,7 @@ begin
                         state   <= S_PLW;
                      end if;
                   elsif sd_err_i = '1' then
-                     fail(x"3", x"11", x"00");       -- MEDIUM ERROR, unrecovered read error
+                     fail(E_MEDIUM);       -- MEDIUM ERROR, unrecovered read error
                   else
                      x_have <= '1';
                      state  <= S_WALK;
@@ -2160,6 +2265,13 @@ begin
                tl_pend <= '1';
             end if;
          end if;
+
+         -- the byte address, and its place in the ROM on the same clock
+         x_a   <= v_xa;
+         v_ga  := gen_addr(v_xa, x_src, r_m10, r_chg, r_page);
+         g_a   <= v_ga(9 downto 0);
+         g_vol <= v_ga(10);
+         g_vsel <= v_ga(12 downto 11);
 
          if rst_i = '1' then
             state     <= S_IDLE;
