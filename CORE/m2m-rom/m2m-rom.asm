@@ -917,7 +917,9 @@ CUSTOM_MSG      XOR     R8, R8
 ;                            up to 99 characters, each within ~10 ms) as
 ;                            unit u (0 A:, 1 B:, 2 the hard disk, 3 the
 ;                            CD-ROM), as the menu does; "?" if it is not
-;                            there or not an image
+;                            there or not an image. The CD-ROM's image is
+;                            opened from its folder (a cue sheet names its
+;                            files relative to it), then back to the root
 ;   E uuuu                   eject unit u
 ;   K vvvv                   menu keys v (M2M$KEY_* bits, high active) as if
 ;                            newly pressed: KEYB$GETKEY returns them (HELP
@@ -1013,10 +1015,49 @@ _HCIO_MGO       MOVE    0, @R3
                 RSUB    SDC$HOMEDEV, 1          ; R8: the device handle
                 CMP     0, R9
                 RBRA    _HCIO_ERR, !Z           ; no card
-                MOVE    R2, R9
-                MOVE    SER_PATH, R10
+                MOVE    R8, R7                  ; R7: the device handle
+                MOVE    SER_PATH, R10           ; R10: what DISK_AUTO opens
+                XOR     R6, R6                  ; R6: 1 = in the image's folder
+                CMP     3, R2                   ; the CD-ROM: from the image's
+                RBRA    _HCIO_MAU, !Z           ; folder, as PREP_START does
+                MOVE    SER_PATH, R4            ; (cdimage.asm opens a cue
+                XOR     R5, R5                  ; sheet's FILEs relative to the
+_HCIO_MSL       CMP     0, @R4                  ; current folder)
+                RBRA    _HCIO_MSE, Z            ; R5: the path's last '/'
+                CMP     0x002F, @R4
+                RBRA    _HCIO_MSN, !Z
+                MOVE    R4, R5
+_HCIO_MSN       ADD     1, R4
+                RBRA    _HCIO_MSL, 1
+_HCIO_MSE       CMP     0, R5
+                RBRA    _HCIO_MAU, Z            ; no folder in it: as it is
+                MOVE    CD_AUTO_ROOT, R9        ; "/name": the root
+                CMP     SER_PATH, R5
+                RBRA    _HCIO_MCD, Z
+                MOVE    0, @R5                  ; else the path up to the
+                MOVE    SER_PATH, R9            ; '/', for the moment
+_HCIO_MCD       XOR     R10, R10
+                SYSCALL(f32_cd, 1)
+                MOVE    0x002F, @R5             ; the path whole again
+                CMP     0, R9
+                RBRA    _HCIO_ERR, !Z           ; no such folder
+                MOVE    1, R6
+                MOVE    R7, R8
+                MOVE    R5, R10                 ; the name after the '/'
+                ADD     1, R10
+_HCIO_MAU       MOVE    R2, R9
                 RSUB    DISK_AUTO, 1            ; as at the start: the menu
-                RBRA    _HCIO_ERR, !C           ; line shows its name
+                MOVE    0, R4                   ; line shows its name
+                RBRA    _HCIO_MRT, !C
+                MOVE    1, R4                   ; R4: 1 = mounted
+_HCIO_MRT       CMP     0, R6
+                RBRA    _HCIO_MCK, Z
+                MOVE    R7, R8                  ; back to the root
+                MOVE    CD_AUTO_ROOT, R9
+                XOR     R10, R10
+                SYSCALL(f32_cd, 1)
+_HCIO_MCK       CMP     0, R4
+                RBRA    _HCIO_ERR, Z
                 MOVE    SER_NTAB, R0            ; the name into the unit's own
                 ADD     R2, R0                  ; buffer: DISK_AUTO_NAME keeps
                 MOVE    @R0, R9                 ; a pointer, and SER_PATH is the
