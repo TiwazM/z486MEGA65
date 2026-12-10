@@ -68,6 +68,26 @@
 #   qmon.py ide [N]           the IDE trace (mega65.vhd, pc_mgmt.vhd): the last N events
 #                             (default 40, at most 512) of both IDE channels and the floppies,
 #                             with milliseconds before the newest
+#
+# Remote control (the firmware's M, E, K, Z and C_DEV_PC_CTL 0x0050..0x0052):
+#   qmon.py type TEXT         TEXT as key presses, US layout (the PC without KEYB): "\n" is
+#                             Enter, {NAME} a key (ESC ENTER TAB BS SPACE UP DOWN LEFT RIGHT
+#                             PGUP PGDN HOME END INS DEL F1..F12 CTRL ALT SHIFT ALTGR),
+#                             {CTRL+ALT+DEL} keys held together
+#   qmon.py mouse DX DY       move the PC's PS/2 mouse by DX, DY counts (DY up is positive, as
+#                             PS/2 counts it; the PC's driver may still accelerate)
+#   qmon.py mouse click [left|right|middle] [double]
+#   qmon.py mouse hold left|right|middle|none   hold buttons until the next change
+#   qmon.py mount UNIT PATH   mount the image PATH (from the card's root) as the menu does;
+#                             UNIT a, b, hdd or cd (0..3); the hard disk is remembered
+#   qmon.py eject UNIT
+#   qmon.py keys KEY...       the menu keys, one after the other: HELP UP DOWN LEFT RIGHT
+#                             RETURN SPACE RUNSTOP F1 F3 (HELP opens the menu)
+#   qmon.py menu              the on-screen menu's text, read from its VRAM
+#   qmon.py shot FILE [BUF]   a screenshot of the PC's picture as a PNG: the scaler's input
+#                             buffer BUF (0..2, default 0) at the picture's size, about 15 s
+#                             for a text screen; a mode the scaler shows straight from the
+#                             PC's memory (its frame buffer mode) is not in it
 import os, re, sys, termios, time
 
 PORT = os.environ.get("QMON_PORT", "/dev/cu.usbserial-101")
@@ -912,6 +932,189 @@ def ide(n):
         print("%5d  -%6d ms  %s" % (w[0], (t_new - w[1]) & 0xFFFF, ide_event(t, a, b, c, d)))
 
 
+# ---- remote control: typing, mouse, mounting, menu keys, screenshots ---------------------------
+
+def fw_cmd(c, secs=5.0):
+    """A firmware command; its reply without the prompt. "?" (refused) raises."""
+    out = cmd(c, secs)
+    if not out.endswith("QMON> "):
+        sys.exit("no answer to %r (an older firmware, or the debug mode?)" % c[:1])
+    out = out[:-len("QMON> ")]
+    if out.rstrip().endswith("?"):
+        sys.exit("the firmware refused %r" % c.rstrip())
+    return out
+
+
+def pc_ctl_read(addr):
+    pc_dev()
+    return dump(0x8000 + addr, 0x8000 + addr)[0]
+
+
+# Text as key presses: US layout (the PC without KEYB); the line into the 8042 carries
+# scan code set 2 (make = code, break = F0 code), the 8042 translates to set 1.
+KEYS2 = dict(zip("1234567890-=", b"\x16\x1e\x26\x25\x2e\x36\x3d\x3e\x46\x45\x4e\x55"))
+KEYS2.update(zip("qwertyuiop[]", b"\x15\x1d\x24\x2d\x2c\x35\x3c\x43\x44\x4d\x54\x5b"))
+KEYS2.update(zip("asdfghjkl;'`", b"\x1c\x1b\x23\x2b\x34\x33\x3b\x42\x4b\x4c\x52\x0e"))
+KEYS2.update(zip("zxcvbnm,./", b"\x1a\x22\x21\x2a\x32\x31\x3a\x41\x49\x4a"))
+KEYS2.update({"\\": 0x5D, " ": 0x29, "\n": 0x5A, "\t": 0x0D, "\b": 0x66, "\x1b": 0x76})
+SHIFTED = dict(zip('!@#$%^&*()_+QWERTYUIOP{}ASDFGHJKL:"~ZXCVBNM<>?|',
+                   "1234567890-=qwertyuiop[]asdfghjkl;'`zxcvbnm,./\\"))
+NAMED = {
+    "ESC": b"\x76", "ENTER": b"\x5a", "TAB": b"\x0d", "BS": b"\x66", "SPACE": b"\x29",
+    "UP": b"\xe0\x75", "DOWN": b"\xe0\x72", "LEFT": b"\xe0\x6b", "RIGHT": b"\xe0\x74",
+    "PGUP": b"\xe0\x7d", "PGDN": b"\xe0\x7a", "HOME": b"\xe0\x6c", "END": b"\xe0\x69",
+    "INS": b"\xe0\x70", "DEL": b"\xe0\x71",
+    "F1": b"\x05", "F2": b"\x06", "F3": b"\x04", "F4": b"\x0c", "F5": b"\x03", "F6": b"\x0b",
+    "F7": b"\x83", "F8": b"\x0a", "F9": b"\x01", "F10": b"\x09", "F11": b"\x78", "F12": b"\x07",
+    "CTRL": b"\x14", "ALT": b"\x11", "SHIFT": b"\x12", "ALTGR": b"\xe0\x11",
+}
+
+
+def key_up(code):
+    return code[:-1] + b"\xf0" + code[-1:]     # an E0 stays in front of the F0
+
+
+def scancodes(text):
+    out = bytearray()
+    i = 0
+    while i < len(text):
+        z = text[i]
+        end = text.find("}", i) if z == "{" else -1
+        names = text[i + 1:end].split("+") if end > i else []
+        if names and all(n in NAMED for n in names):   # {F3}, {CTRL+ALT+DEL}
+            codes = [NAMED[n] for n in names]
+            out += b"".join(codes) + b"".join(key_up(c) for c in reversed(codes))
+            i = end + 1
+            continue
+        shift = z in SHIFTED
+        k = KEYS2.get(SHIFTED.get(z, z))
+        if k is None:
+            sys.exit("no key for %r" % z)
+        out += (b"\x12" if shift else b"") + bytes((k, 0xF0, k)) + (b"\xf0\x12" if shift else b"")
+        i += 1
+    return bytes(out)
+
+
+def type_text(text):
+    pc_dev()
+    for b in scancodes(text):
+        end = time.time() + 10
+        while pc_ctl_read(0x0050) >= 15:       # the core's FIFO holds 16
+            if time.time() > end:
+                sys.exit("the keyboard FIFO does not drain (a core without 0x0050?)")
+            time.sleep(0.01)
+        poke(0x8050, b)
+
+
+MOUSE_BUTTONS = {"none": 0, "left": 1, "right": 2, "middle": 4}
+
+
+def mouse_put(addr, val):
+    end = time.time() + 10
+    while pc_ctl_read(0x0051) >= 14:           # the FIFO's fill level
+        if time.time() > end:
+            sys.exit("the mouse FIFO does not drain (the PC has not enabled its mouse?)")
+        time.sleep(0.01)
+    poke(0x8000 + addr, val)
+
+
+def mouse_move(dx, dy):
+    while dx or dy:
+        sx, sy = max(-100, min(100, dx)), max(-100, min(100, dy))
+        mouse_put(0x0051, (sy & 0xFF) << 8 | sx & 0xFF)
+        dx, dy = dx - sx, dy - sy
+
+
+def mouse_click(button, double):
+    for _ in range(2 if double else 1):
+        mouse_put(0x0052, MOUSE_BUTTONS[button])
+        time.sleep(0.08)
+        mouse_put(0x0052, 0)
+        time.sleep(0.12)
+
+
+UNITS = {"a": 0, "b": 1, "hdd": 2, "cd": 3, "0": 0, "1": 1, "2": 2, "3": 3}
+MENU_KEYS = {"UP": 0x0001, "DOWN": 0x0002, "LEFT": 0x0004, "RIGHT": 0x0008, "RETURN": 0x0010,
+             "SPACE": 0x0020, "RUNSTOP": 0x0040, "HELP": 0x0080, "F1": 0x0100, "F3": 0x0200}
+
+
+def unit(name):
+    if name.lower() not in UNITS:
+        sys.exit("unit: a, b, hdd, cd or 0..3")
+    return UNITS[name.lower()]
+
+
+def mount(u, path):
+    if not path or len(path) > 99 or any(not 32 <= ord(c) < 127 for c in path):
+        sys.exit("the path: 1..99 ASCII characters, from the card's root")
+    fw_cmd("M%04X%s\r" % (u, path), 60.0)
+
+
+def menu_keys(names):
+    for n in names:
+        if n.upper() not in MENU_KEYS:
+            sys.exit("menu keys: " + " ".join(MENU_KEYS))
+        fw_cmd("K%04X" % MENU_KEYS[n.upper()])
+        time.sleep(0.15)                       # one at a time for the menu
+
+
+def menu_text():
+    poke(0xFFF4, 0x00FF)                       # SYS_INFO, window 0x0010: the OSM's size
+    poke(0xFFF5, 0x0010)
+    dxdy = dump(0x8000, 0x8000)[0]
+    dx, dy = dxdy >> 8, dxdy & 0xFF
+    poke(0xFFF4, 0x0000)                       # the OSM's VRAM: one word a character
+    words = []
+    for w in range(0, dx * dy, 0x1000):
+        poke(0xFFF5, w >> 12)
+        words += dump(0x8000, 0x8000 + min(0x1000, dx * dy - w) - 1)
+    lines = ["".join(chr(c & 0xFF) if c is not None and 32 <= (c & 0xFF) < 127 else " "
+                     for c in words[y * dx:(y + 1) * dx]).rstrip() for y in range(dy)]
+    shown = dump(0xFFE0, 0xFFE0)[0] & 0x0004   # M2M$CSR's OSM bit: the menu is shown
+    return ("(open)" if shown else "(closed: as last drawn)") + "\n" + \
+        "\n".join(lines).rstrip("\n")
+
+
+def write_png(name, width, height, rgb):
+    import struct, zlib
+
+    def chunk(kind, data):
+        return (struct.pack(">I", len(data)) + kind + data +
+                struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
+    rows = b"".join(b"\x00" + rgb[y * width * 3:(y + 1) * width * 3] for y in range(height))
+    with open(name, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" +
+                chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) +
+                chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
+
+
+def shot(name, buf):
+    # ascal keeps each input frame in the HyperRAM (QNICE device 0x0004, 16-bit words, a
+    # word's low byte first): three buffers of 1 MB from byte 0 (digital_pipeline.vhd:
+    # RAMBASE 0, RAMSIZE), 3 bytes a pixel in the order R, G, B, a line's start every
+    # 128 bytes (N_BURST). The frame's size as the framework measures it: SYS_INFO
+    # (device 0x00FF), window 0x0030, words 2 and 3 (CORE_H_PIXELS, CORE_V_PIXELS).
+    poke(0xFFF4, 0x00FF)
+    poke(0xFFF5, 0x0030)
+    w, h = dump(0x8002, 0x8003)
+    if not (w and h and w <= 1024 and h <= 1024):
+        sys.exit("no picture size (%r x %r)" % (w, h))
+    stride = (w * 3 + 127) // 128 * 128
+    rgb = bytearray()
+    for y in range(h):
+        word = (buf << 20 | y * stride) >> 1
+        out = fw_cmd("Z0004%04X%04X%04X" % (word >> 12, 0x8000 + (word & 0xFFF), w))
+        runs = bytes.fromhex(re.sub(r"[^0-9A-F]", "", out))  # per run: R G B, the length
+        line = b"".join(runs[i:i + 3] * runs[i + 3] for i in range(0, len(runs) - 3, 4))
+        if len(line) != 3 * w:
+            sys.exit("line %d: %d pixels, not %d" % (y, len(line) // 3, w))
+        rgb += line
+        print("\r%3d %%" % ((y + 1) * 100 // h), end="", file=sys.stderr, flush=True)
+    print(file=sys.stderr)
+    write_png(name, w, h, bytes(rgb))
+    print("%s: %d x %d" % (name, w, h))
+
+
 args = sys.argv[1:]
 if args and args[0] == "l2":
     l2(args[1] if len(args) > 1 else "")
@@ -973,6 +1176,25 @@ elif args and args[0] == "sweep":
     secs = float(args[4]) if len(args) > 4 else 3.0
     for ph in range(lo, hi + 1, step):
         print(line(boot(ph, secs)), flush=True)
+elif args and args[0] == "type" and len(args) == 2:
+    type_text(args[1].encode().decode("unicode_escape"))
+elif args[:2] == ["mouse", "click"]:
+    mouse_click(args[2] if len(args) > 2 and args[2] != "double" else "left", "double" in args)
+elif args[:2] == ["mouse", "hold"] and len(args) == 3 and args[2] in MOUSE_BUTTONS:
+    pc_dev()
+    mouse_put(0x0052, MOUSE_BUTTONS[args[2]])
+elif args and args[0] == "mouse" and len(args) == 3:
+    mouse_move(int(args[1]), int(args[2]))
+elif args and args[0] == "mount" and len(args) == 3:
+    mount(unit(args[1]), args[2])
+elif args and args[0] == "eject" and len(args) == 2:
+    fw_cmd("E%04X" % unit(args[1]))
+elif args and args[0] == "keys":
+    menu_keys(args[1:])
+elif args and args[0] == "menu":
+    print(menu_text())
+elif args and args[0] == "shot" and len(args) in (2, 3):
+    shot(args[1], int(args[2]) if len(args) > 2 else 0)
 else:
     for c in args:
         sys.stdout.write(cmd(c))
