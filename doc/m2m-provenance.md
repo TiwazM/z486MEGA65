@@ -21,7 +21,11 @@ fast path with direct SD buffer reads) merged with upstream QNICE-FPGA's FAT32
 end-of-chain fix (its commit `5ed2100a`, issue 204), from v0.4.1. Both fixed
 the broken-long-name stack leak in `FAT32$DIR_LIST`; the merge keeps
 upstream's version, which also looks at the entry that broke the sequence
-again. Up to v0.4 the submodule was johansmolinski/QNICE-FPGA at `78aeaac`
+again. On top of it, **`d7377a2`** (2026-12): the EAE (`vhdl/EAE.vhd`) divides
+one step a clock with its busy flag set instead of with two combinatorial
+dividers (1,347 LUTs to about 200; the firmware's math library waits for the
+flag), results identical to the old netlist's, a divisor of 0 included. Up to
+v0.4 the submodule was johansmolinski/QNICE-FPGA at `78aeaac`
 (the commit Megamiga `main` pins).
 
 `tools/megamiga-CORE-R6.xpr` is Megamiga's `CORE/CORE-R6.xpr` at the same
@@ -39,6 +43,13 @@ Rules (Megamiga's):
   - `reset-write` (`M2M/vhdl/av_pipeline/ascal.vhd`): ascal's write request
     resets; a reset in one of its input write bursts left a burst half done,
     and the HyperRAM side waited for its beats for good.
+  - `wad-reset` (`M2M/vhdl/av_pipeline/ascal.vhd`, PR 8 by syscowa-google,
+    2026-12): a read burst's acknowledge comes by its own beat count, and the
+    frame's `avl_wad` reset waits for a burst still arriving. A burst under
+    way at that reset (the line fetch runs late in the frames of a mode change
+    since the fetch queue) lost its acknowledge, `o_readlev` stayed up for
+    good: the picture flickered, and after a second time it stood (black)
+    until the core was loaded again.
   - `16bpp-eol` (`M2M/vhdl/av_pipeline/ascal.vhd`): in 16-bit mode the end of a
     line's burst count step and the next line's reset came in the same clock,
     so every other line was never written.
