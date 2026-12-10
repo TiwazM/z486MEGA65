@@ -15,8 +15,12 @@
 // Licensed under GPL v3
 
 module tb_floppy #(
-    // disk_sd's G_LUTRAM: 1, the ring and the write buffer in LUT RAM
+    // disk_sd's G_LUTRAM: 1, the ring and the write buffer in LUT RAM; 2, the ring in block RAM
+    // with its ECC
     parameter int LUTRAM = 0,
+    // disk_sd's G_ECC_INJ (LUTRAM 2): every ECC-th word written into the ring gets one bit
+    // wrong; the ECC puts it right
+    parameter int ECC = 0,
     // disk_sd's G_FAULT: every FAULT-th answer's first copy reads its last byte wrong
     // (pc_mgmt must read the sector again, fresh from the card; the SD read counts then differ)
     parameter int FAULT = 0
@@ -117,7 +121,7 @@ module tb_floppy #(
     wire q_wait;
     wire [63:0] q2c;
     wire [75:0] c2q;
-    disk_sd #(.G_QNICE_HZ(50000000), .G_LUTRAM(LUTRAM), .G_FAULT(FAULT)) sd (
+    disk_sd #(.G_QNICE_HZ(50000000), .G_LUTRAM(LUTRAM), .G_FAULT(FAULT), .G_ECC_INJ(ECC)) sd (
         .qnice_clk_i(qclk), .qnice_rst_i(qrst),
         .qnice_addr_i(q_addr), .qnice_data_i(q_wdata), .qnice_ce_i(q_ce), .qnice_unit_i(2'b00), .qnice_we_i(q_we),
         .qnice_data_o(q_rdata), .qnice_wait_o(q_wait),
@@ -239,6 +243,13 @@ module tb_floppy #(
         q_addr <= a; q_wdata <= d; q_ce <= 1; q_we <= 1;
         @(posedge qclk);
         q_ce <= 0; q_we <= 0;
+    endtask
+    task automatic qrd(input [27:0] a, output [15:0] d);
+        @(posedge qclk);
+        q_addr <= a; q_ce <= 1; q_we <= 0;
+        @(posedge qclk);
+        d = q_rdata;
+        q_ce <= 0;
     endtask
     task automatic write8(input [15:0] port, input [7:0] value);
         @(negedge clk);
@@ -396,6 +407,15 @@ module tb_floppy #(
             $error("engine: %0d reads, %0d writes, %0d aborts", eng_reads, eng_writes, eng_aborts); errors++;
         end
         $display("      engine: %0d SD reads, %0d writes, %0d runs aborted", eng_reads, eng_writes, eng_aborts);
+        // the ECC ring (LUTRAM 2): with ECC, words read with a bit put right, none with two
+        begin
+            reg [15:0] e1, e2, lr;
+            qrd(28'h0000080, e1); qrd(28'h0000081, e2); qrd(28'h0000082, lr);
+            $display("      ECC ring (G_LUTRAM %0d): %0d words read with a bit put right, %0d with two wrong", lr, e1, e2);
+            if (lr != LUTRAM || (LUTRAM == 2 && ((ECC != 0 && e1 == 0) || e2 != 0))) begin
+                $error("ECC ring: G_LUTRAM %0d, %0d words put right, %0d with two wrong", lr, e1, e2); errors++;
+            end
+        end
         if (errors == 0) $display("PASS: all checks");
         else $display("FAILED: %0d checks", errors);
         $finish;

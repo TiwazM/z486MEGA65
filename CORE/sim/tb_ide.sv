@@ -24,8 +24,14 @@ module tb_ide #(
     // disk_sd's G_FAULT: every FAULT-th answer's first copy reads its last byte wrong (pc_mgmt
     // must copy it again)
     parameter int FAULT = 0,
-    // disk_sd's G_LUTRAM: 1, the ring and the write buffer in LUT RAM
+    // disk_sd's G_LUTRAM: 1, the ring and the write buffer in LUT RAM; 2, the ring in block RAM
+    // with its ECC
     parameter int LUTRAM = 0,
+    // disk_sd's G_ECC_INJ / G_ECC_INJ2 (LUTRAM 2): every ECC-th word written into the ring gets
+    // one bit wrong (the ECC puts it right: no copy may fail), every ECC2-th two (not put right:
+    // the checksum fails and the sector comes again fresh from the card, as with FAULT)
+    parameter int ECC = 0,
+    parameter int ECC2 = 0,
     // the image's card (MODE bit 1: 0 the bottom tray, 1 the back slot), and which slots have a
     // card: sdslots holds a slot's controller in reset without one, so the engine port shows
     // that slot not ready while its slot bit names it
@@ -33,6 +39,8 @@ module tb_ide #(
     parameter int CARD0 = 1,
     parameter int CARD1 = 1
 );
+    // a copy may fail (FAULT, or two wrong bits from ECC2): the SD read counts then differ
+    localparam bit FLT = FAULT != 0 || ECC2 != 0;
     reg clk = 0;
     always #7.8125 clk = ~clk;              // the PC's 64 MHz
     reg qclk = 0;
@@ -131,7 +139,7 @@ module tb_ide #(
     wire q_wait;
     wire [63:0] q2c;
     wire [75:0] c2q;
-    disk_sd #(.G_QNICE_HZ(50000000), .G_LUTRAM(LUTRAM), .G_FAULT(FAULT)) sd (
+    disk_sd #(.G_QNICE_HZ(50000000), .G_LUTRAM(LUTRAM), .G_FAULT(FAULT), .G_ECC_INJ(ECC), .G_ECC_INJ2(ECC2)) sd (
         .qnice_clk_i(qclk), .qnice_rst_i(qrst),
         .qnice_addr_i(q_addr), .qnice_data_i(q_wdata), .qnice_ce_i(q_ce), .qnice_unit_i(2'b00), .qnice_we_i(q_we),
         .qnice_data_o(q_rdata), .qnice_wait_o(q_wait),
@@ -548,35 +556,35 @@ module tb_ide #(
         k = eng_reads;
         read_sectors(8'h20, 78, 3);
         read_sectors(8'h20, 150000, 1);
-        check(FAULT != 0 || (eng_reads - k == 3), $sformatf("reads across the extents: %0d SD reads", eng_reads - k));
+        check(FLT || (eng_reads - k == 3), $sformatf("reads across the extents: %0d SD reads", eng_reads - k));
         // 64 sectors in one SD read (twice the ring: the engine waits for the PC)
         k = eng_reads; sum = eng_blocks;
         read_sectors(8'h20, 1000, 64);
-        check(FAULT != 0 || (eng_reads - k == 1 && eng_blocks - sum == 64),
+        check(FLT || (eng_reads - k == 1 && eng_blocks - sum == 64),
               $sformatf("64 sectors: %0d SD reads, %0d blocks", eng_reads - k, eng_blocks - sum));
         // again, from the ring: the last 20 of them, no SD read
         k = eng_reads;
         read_sectors(8'h20, 1044, 20);
-        check(FAULT != 0 || (eng_reads == k), $sformatf("from the ring: %0d SD reads", eng_reads - k));
+        check(FLT || (eng_reads == k), $sformatf("from the ring: %0d SD reads", eng_reads - k));
         // one older than the ring holds: an SD read
         k = eng_reads;
         read_sectors(8'h20, 1010, 1);
-        check(FAULT != 0 || (eng_reads - k == 1), $sformatf("older than the ring: %0d SD reads", eng_reads - k));
+        check(FLT || (eng_reads - k == 1), $sformatf("older than the ring: %0d SD reads", eng_reads - k));
         // QNICE takes the card after 5 blocks: the rest in a second transfer
         k = eng_reads; preempt_after = 5;
         read_sectors(8'h20, 20000, 12);
-        check(FAULT != 0 || (eng_reads - k == 2), $sformatf("preempted run: %0d SD reads", eng_reads - k));
+        check(FLT || (eng_reads - k == 2), $sformatf("preempted run: %0d SD reads", eng_reads - k));
         // a failing block: tried again from it
         k = eng_reads; sum = eng_blocks; err_block = blk(30003);
         read_sectors(8'h20, 30000, 8);
-        check(FAULT != 0 || (err_block == -1 && eng_reads - k == 2 && eng_blocks - sum == 8),
+        check(FLT || (err_block == -1 && eng_reads - k == 2 && eng_blocks - sum == 8),
               $sformatf("an SD error: %0d SD reads, %0d blocks", eng_reads - k, eng_blocks - sum));
         // writes drop the drive's run: the sectors are read from the card again
         read_sectors(8'h20, 4, 4);
         write_sectors(5, 2);
         k = eng_reads;
         read_sectors(8'h20, 5, 1);
-        check(FAULT != 0 || (eng_reads - k == 1), $sformatf("after a write: %0d SD reads", eng_reads - k));
+        check(FLT || (eng_reads - k == 1), $sformatf("after a write: %0d SD reads", eng_reads - k));
         // SET MULTIPLE (1), READ MULTIPLE
         outb(16'h1f2, 8'h01); outb(16'h1f6, 8'ha0); outb(16'h1f7, 8'hc6);
         wait_ready(st);
@@ -692,10 +700,23 @@ module tb_ide #(
         // (the SD read counts above do not hold then) and then matched
         qrd(28'h0000049, ck_good); qrd(28'h000004a, ck_bad); qrd(28'h000004b, ck_fixed);
         qrd(28'h000004f, ck_fresh);
-        check(FAULT == 0 ? (ck_bad == 0 && ck_good > 0 && ck_fresh == 0) :
+        // (ECC2's two wrong bits may also land in a fresh run's blocks: that copy fails again
+        // and the sector comes fresh a second time, so fewer are right at the first fresh read;
+        // every wrong copy still gets its fresh read, and the reads above check the data)
+        check(!FLT ? (ck_bad == 0 && ck_good > 0 && ck_fresh == 0) :
+              ECC2 != 0 && FAULT == 0 ? (ck_bad > 0 && ck_fixed > 0 && ck_fixed <= ck_bad && ck_fresh == ck_bad) :
                            (ck_bad > 0 && ck_fixed == ck_bad && ck_fresh == ck_bad),
               $sformatf("ring checksums: %0d copies matched, %0d did not, %0d right when fresh from the card (%0d fresh reads)",
                         ck_good, ck_bad, ck_fixed, ck_fresh));
+        // the ECC ring (LUTRAM 2): with ECC, words read with a bit put right and none with two;
+        // with ECC2, words read with two wrong (their copies are the ones that did not match)
+        begin
+            reg [15:0] e1, e2, lr;
+            qrd(28'h0000080, e1); qrd(28'h0000081, e2); qrd(28'h0000082, lr);
+            check(lr == LUTRAM && (LUTRAM != 2 || ((ECC == 0 || e1 > 0) && (ECC2 == 0 ? e2 == 0 : e2 > 0))),
+                  $sformatf("ECC ring (G_LUTRAM %0d): %0d words read with a bit put right, %0d with two wrong",
+                            lr, e1, e2));
+        end
         // The CMOS clock from the RTC word (pc_mgmt at its start). A new RTC time without the
         // framework's toggle is not copied; a PC restart (rtc_sync) copies it.
         begin

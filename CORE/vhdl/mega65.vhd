@@ -2663,7 +2663,9 @@ begin
    i_disk_sd : entity work.disk_sd
       generic map (
          G_QNICE_HZ    => QNICE_CLK_SPEED,
-         G_LUTRAM      => 1               -- the ring and the write buffer in LUT RAM (disk_sd.vhd)
+         G_LUTRAM      => 2               -- the ring in block RAM with its ECC, the write buffer
+                                          -- in LUT RAM (disk_sd.vhd; 1: both in LUT RAM, as
+                                          -- v0.1 to v0.4.1)
       )
       port map (
          qnice_clk_i   => qnice_clk_i,

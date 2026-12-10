@@ -118,6 +118,22 @@ the floppies (checked before `floppy.v`'s FIFO gets the sector).
 `qmon.py disks` counts them: copies that matched, copies that did not,
 sectors read again fresh and how many of those came right.
 
+Since test core v041n (2026-12-10) the ring is in block RAM again, but
+with the block RAM's own ECC (`G_LUTRAM` = 2): 2048 words of 64 bits, each
+with 8 check bits. The engine's bytes of a word are gathered as they come
+and the word is written once, with its eighth byte (before: one write per
+byte). One wrong bit in a word is put right as it is read; two are flagged,
+and the checksum then asks for the sector again fresh, as before. The write
+buffer stays in LUT RAM (nothing checks a sector on its way to the card).
+`disk_sd` went from 6,088 LUTs (3,520 of them LUT RAM) to 2,313 and 4 more
+block RAMs (out of context). `qmon.py disks` also counts the words read with
+a bit put right and those with two wrong: storage flips show up there, a
+byte the block RAM took in wrong would only show as a copy that did not
+match. In simulation (`run_disks.sh` with `LUTRAM=2 ECC=37`, `ECC2=1009`:
+bits injected into every 37th word written, two bits into every 1009th) every
+single bit was put right with no failed copy, and every two-bit word came out
+right on a fresh read. `G_LUTRAM` = 1 is the LUT RAM ring of v0.1 to v0.4.1.
+
 An SD card that was used in SPI mode before z486 started stays in SPI mode
 until it loses power: the MEGA65's own start-up reads the back card in SPI
 mode when the internal slot is empty, MEGAFLASH reads both, and some cores

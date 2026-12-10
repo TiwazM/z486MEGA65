@@ -11,7 +11,11 @@
 # FAULT=3 run_disks.sh ...: every third answer's first copy out of the ring reads its last
 # byte wrong (disk_sd's G_FAULT): pc_mgmt and pc_cdrom must read it again, fresh from the card
 # (tb_cdrom needs FAULT=9 or more: a CD block takes four answers, each try must miss one).
-# LUTRAM=1 run_disks.sh ...: disk_sd's ring and write buffer in LUT RAM (G_LUTRAM) instead of block RAM.
+# LUTRAM=1 run_disks.sh ...: disk_sd's ring and write buffer in LUT RAM (G_LUTRAM) instead of block RAM;
+# LUTRAM=2: the ring in block RAM with its ECC (the write buffer in LUT RAM).
+# LUTRAM=2 ECC=37 run_disks.sh ...: every 37th word written into the ECC ring gets one bit wrong
+# (G_ECC_INJ: the ECC must put each right, no copy may fail); ECC2=n (tb_ide only): every n-th
+# two bits (G_ECC_INJ2: those copies fail and come again fresh from the card).
 # SLOT=1 CARD0=0 run_disks.sh tb_ide: the image on the back card, no card in the bottom tray
 # (tb_ide only; CARD1=0 the other way round).
 # disk_sd's ring FIFO is XPM's (xpm_fifo_async): xelab takes -L xpm and glbl.
@@ -27,6 +31,9 @@ gen=""
 fault=""
 [[ -n "$FAULT" ]] && fault="-generic_top FAULT=$FAULT"
 [[ -n "$LUTRAM" ]] && fault="$fault -generic_top LUTRAM=$LUTRAM"
+[[ -n "$ECC" ]] && fault="$fault -generic_top ECC=$ECC"
+ecc2=""
+[[ -n "$ECC2" ]] && ecc2="-generic_top ECC2=$ECC2"
 slots=""
 [[ -n "$SLOT" ]] && slots="$slots -generic_top SLOT=$SLOT"
 [[ -n "$CARD0" ]] && slots="$slots -generic_top CARD0=$CARD0"
@@ -53,7 +60,7 @@ docker run --init --rm --platform linux/amd64 --user 1000:1000 -e HOME=/home/use
                     /core/CORE/vhdl/cd_audio.vhd /core/CORE/vhdl/pc_cdrom.vhd /core/CORE/vhdl/pc_mgmt.vhd /core/CORE/vhdl/disk_sd.vhd &&
         for tb in $tbs; do
             g=\"\"; [ \$tb != tb_floppy ] && g=\"$gen\"
-            [ \$tb = tb_ide ] && g=\"\$g $slots\"
+            [ \$tb = tb_ide ] && g=\"\$g $slots $ecc2\"
             g=\"\$g $fault\"
             xelab --relax -debug off -L xpm \$tb glbl \$g -s \${tb}_snap && xsim \${tb}_snap -R || exit 1
         done"

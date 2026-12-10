@@ -458,9 +458,10 @@ Part of [z486MEGA65](../README.md). How the core is put together: the plan, then
   image file through the SD host controller's engine port (Megamiga's
   sd-host), with the file's extent map from the firmware (fragmented files are
   fine); reads come in runs of one SD command each through a 32-sector ring
-  in LUT RAM, every copy out of it checked against the checksum of what went
-  in (a sector that does not match comes again, fresh from the card); the
-  write buffer is LUT RAM too. See [Disks](disks.md). `CORE/sim/run_disks.sh` simulates them against z486's
+  in block RAM with its ECC (LUT RAM up to v0.4.1), every copy out of it
+  checked against the checksum of what went in (a sector that does not match
+  comes again, fresh from the card); the write buffer is LUT RAM. See
+  [Disks](disks.md). `CORE/sim/run_disks.sh` simulates them against z486's
   `floppy.v`, `ide.v` and `rtc.v` (`tb_cdrom.sv`: both IDE channels, the
   packets a DOS CD-ROM driver sends, an ISO and a disc with data and audio
   tracks: raw reads, the TOC, PLAY sample by sample); `CORE/m2m-rom/test/run.sh`

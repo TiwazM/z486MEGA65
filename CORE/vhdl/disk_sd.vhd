@@ -15,7 +15,7 @@
 --     the rest.
 --   * A read starts a run: one multi-block SD read (CMD18) of the sectors the PC will read next
 --     (cnt, which pc_mgmt has from an IDE command; a floppy: 18, a track), within the extent and
---     the file, into a ring of 32 sectors (block RAM; run block k in slot k mod 32). The answer
+--     the file, into a ring of 32 sectors (G_LUTRAM; run block k in slot k mod 32). The answer
 --     comes as soon as the sector is in; the run goes on, and the next requests are answered out
 --     of the ring. The engine moves a block only while it is at most 31 ahead of the one the PC
 --     reads (its LIMIT; the card waits with its clock stopped), so a run can be longer than the
@@ -62,6 +62,9 @@
 --                error, the ones that QNICE's own SD access interrupted, and the SD transfers
 --                started (runs and writes)
 --   0x10         (write) clears 0x10..0x1F (any value)
+--   0x80..0x82   (read; main clock counts, free running) the ECC ring (G_LUTRAM = 2): words read
+--                with one bit corrected, words read with two or more wrong (not corrected: the
+--                checksum catches them); then G_LUTRAM
 -- Windows 1 and 2: the extent maps, unit u at map word 2048 * u (A: window 1 from 0, B: window
 -- 1 from 2048, the hard disk: window 2 from 0, the CD-ROM: window 2 from 2048). Window 0xFFFF: M2M's CSR (qnice_csr.vhd), one per
 -- unit (qnice_unit_i: the device the Shell selected), which the Shell's manual load talks to and
@@ -88,7 +91,13 @@ entity disk_sd is
       G_QNICE_HZ   : natural := 50_000_000;
       G_FAULT      : natural := 0;                 -- simulation: every G_FAULT-th answer's first
                                                    -- copy reads byte 511 with bit 3 flipped
-      G_LUTRAM     : natural := 0                  -- 1: the ring and the write buffer in LUT RAM
+      G_LUTRAM     : natural := 0;                 -- 0: the ring and the write buffer in block
+                                                   -- RAM; 1: both in LUT RAM; 2: the ring in
+                                                   -- block RAM with its ECC, the write buffer in
+                                                   -- LUT RAM
+      G_ECC_INJ    : natural := 0;                 -- simulation, G_LUTRAM = 2: every G_ECC_INJ-th
+                                                   -- word written into the ring gets one bit wrong
+      G_ECC_INJ2   : natural := 0                  -- ... every G_ECC_INJ2-th two bits
    );
    port (
       qnice_clk_i  : in  std_logic;
@@ -331,6 +340,9 @@ architecture synthesis of disk_sd is
    signal ck_want   : unsigned(15 downto 0) := (others => '0');
    signal ck_got    : unsigned(15 downto 0) := (others => '0');
    signal buf_a_q    : std_logic_vector(7 downto 0);
+   -- the ECC ring's counts (G_LUTRAM = 2; main clock)
+   signal ecc_sb    : unsigned(15 downto 0) := (others => '0');
+   signal ecc_db    : unsigned(15 downto 0) := (others => '0');
 
 begin
 
@@ -429,6 +441,13 @@ begin
                when others => null;
             end case;
          end if;
+      elsif q_win0 = '1' and qnice_addr_i(27 downto 4) = x"000008" then
+         case to_integer(unsigned(qnice_addr_i(3 downto 0))) is
+            when 0      => qnice_data_o <= std_logic_vector(ecc_sb);
+            when 1      => qnice_data_o <= std_logic_vector(ecc_db);
+            when 2      => qnice_data_o <= std_logic_vector(to_unsigned(G_LUTRAM, 16));
+            when others => null;
+         end case;
       end if;
    end process p_qnice_read;
 
@@ -733,7 +752,7 @@ begin
    -- the ring lost bits now and then, near the end of a sector, some 200 to 1500 per GB by its
    -- site; in LUT RAM none in 1.7 GB, at the same supply and temperature (PIOTEST, the
    -- checksums, the XADC; R6)
-   g_ring_dist : if G_LUTRAM /= 0 generate
+   g_ring_dist : if G_LUTRAM = 1 generate
       type t_ring is array (0 to 2 ** 14 - 1) of std_logic_vector(7 downto 0);
       signal ring : t_ring;
       attribute ram_style : string;
@@ -749,6 +768,128 @@ begin
          end if;
       end process p_ring;
    end generate g_ring_dist;
+
+   -- G_LUTRAM = 2 (2026-12-10): the ring in block RAM again (4 RAMB36 instead of ~3,500 LUTs),
+   -- with the block RAM's own ECC: 2048 words of 64 bits, each with 8 check bits; one wrong bit
+   -- in a word is corrected as it is read, two are flagged (the data then comes out wrong, and
+   -- the checksum asks for the sector again fresh, as before). The engine's bytes of a word are
+   -- gathered as they come (a block's offsets 0..511 in order; a block tried again starts at 0
+   -- again) and the word is written with its eighth byte, so a word is written once, not eight
+   -- times. Read like the other rings: the word one clock after the address, its byte chosen by
+   -- the address's low three bits of that clock. Counts for QNICE (0x80, 0x81): the words read
+   -- with a bit corrected, with two wrong (each word once while the read address stays on it).
+   g_ring_ecc : if G_LUTRAM = 2 generate
+      constant C_INJ1 : natural := maximum(G_ECC_INJ, 1) - 1;
+      constant C_INJ2 : natural := maximum(G_ECC_INJ2, 1) - 1;
+      signal e_pack  : std_logic_vector(55 downto 0) := (others => '0');  -- bytes 0..6
+      signal e_wea   : std_logic;
+      signal e_addra : std_logic_vector(10 downto 0);
+      signal e_dina  : std_logic_vector(63 downto 0);
+      signal e_addrb : std_logic_vector(10 downto 0);
+      signal e_doutb : std_logic_vector(63 downto 0);
+      signal e_sb    : std_logic;
+      signal e_db    : std_logic;
+      signal e_sel   : natural range 0 to 7 := 0;
+      signal e_wb1   : std_logic_vector(10 downto 0) := (others => '0');  -- the word on doutb
+      signal e_wb2   : std_logic_vector(10 downto 0) := (others => '0');  -- the one before
+      signal e_inj1  : std_logic;
+      signal e_inj2  : std_logic;
+      signal e_n1    : natural range 0 to C_INJ1 := 0;
+      signal e_n2    : natural range 0 to C_INJ2 := 0;
+   begin
+      e_wea   <= ring_w_we when ring_w_dout(10 downto 8) = "111" else '0';
+      e_addra <= ring_w_dout(21 downto 11);                -- the slot, the offset's word
+      e_dina  <= ring_w_dout(7 downto 0) & e_pack;
+      e_addrb <= a_slot & buf_addr_i(8 downto 3);
+      e_inj1  <= e_wea when G_ECC_INJ > 0 and e_n1 = C_INJ1 else '0';
+      e_inj2  <= e_wea when G_ECC_INJ2 > 0 and e_n2 = C_INJ2 else '0';
+      p_ecc_q : process (all)
+      begin
+         case e_sel is
+            when 0      => ring_q <= e_doutb(7 downto 0);
+            when 1      => ring_q <= e_doutb(15 downto 8);
+            when 2      => ring_q <= e_doutb(23 downto 16);
+            when 3      => ring_q <= e_doutb(31 downto 24);
+            when 4      => ring_q <= e_doutb(39 downto 32);
+            when 5      => ring_q <= e_doutb(47 downto 40);
+            when 6      => ring_q <= e_doutb(55 downto 48);
+            when others => ring_q <= e_doutb(63 downto 56);
+         end case;
+      end process p_ecc_q;
+
+      p_ecc : process (main_clk_i)
+      begin
+         if rising_edge(main_clk_i) then
+            if ring_w_we = '1' then
+               for i in 0 to 6 loop
+                  if to_integer(unsigned(ring_w_dout(10 downto 8))) = i then
+                     e_pack(8 * i + 7 downto 8 * i) <= ring_w_dout(7 downto 0);
+                  end if;
+               end loop;
+            end if;
+            if e_wea = '1' then
+               if e_n1 = C_INJ1 then
+                  e_n1 <= 0;
+               else
+                  e_n1 <= e_n1 + 1;
+               end if;
+               if e_n2 = C_INJ2 then
+                  e_n2 <= 0;
+               else
+                  e_n2 <= e_n2 + 1;
+               end if;
+            end if;
+            e_sel <= to_integer(unsigned(buf_addr_i(2 downto 0)));
+            e_wb1 <= e_addrb;
+            e_wb2 <= e_wb1;
+            if e_wb1 /= e_wb2 and e_sb = '1' then
+               ecc_sb <= ecc_sb + 1;
+            end if;
+            if e_wb1 /= e_wb2 and e_db = '1' then
+               ecc_db <= ecc_db + 1;
+            end if;
+         end if;
+      end process p_ecc;
+
+      i_ring_ecc : xpm_memory_sdpram
+         generic map (
+            MEMORY_SIZE         => 2048 * 64,
+            MEMORY_PRIMITIVE    => "block",
+            CLOCKING_MODE       => "common_clock",
+            ECC_MODE            => "both_encode_and_decode",
+            MEMORY_INIT_FILE    => "none",
+            MEMORY_INIT_PARAM   => "",
+            USE_MEM_INIT        => 0,
+            WAKEUP_TIME         => "disable_sleep",
+            MESSAGE_CONTROL     => 0,
+            SIM_ASSERT_CHK      => 1,
+            WRITE_DATA_WIDTH_A  => 64,
+            BYTE_WRITE_WIDTH_A  => 64,
+            ADDR_WIDTH_A        => 11,
+            READ_DATA_WIDTH_B   => 64,
+            ADDR_WIDTH_B        => 11,
+            READ_LATENCY_B      => 1,
+            WRITE_MODE_B        => "no_change"
+         )
+         port map (
+            sleep          => '0',
+            clka           => main_clk_i,
+            ena            => '1',
+            wea(0)         => e_wea,
+            addra          => e_addra,
+            dina           => e_dina,
+            injectsbiterra => e_inj1,
+            injectdbiterra => e_inj2,
+            clkb           => main_clk_i,
+            rstb           => '0',
+            enb            => '1',
+            regceb         => '1',
+            addrb          => e_addrb,
+            doutb          => e_doutb,
+            sbiterrb       => e_sb,
+            dbiterrb       => e_db
+         ); -- i_ring_ecc
+   end generate g_ring_ecc;
 
    -- the write buffer, four slots: pc_mgmt's bytes into slot w_fill, the engine's write bytes
    -- out of its block's slot (the byte one clock after it named it)
@@ -772,8 +913,9 @@ begin
       ); -- i_buf
    end generate g_buf_block;
 
-   -- G_LUTRAM = 1: the write buffer in LUT RAM too (written on main_clk, read on the QNICE
-   -- clock, the byte one clock after the engine named it)
+   -- G_LUTRAM = 1 or 2: the write buffer in LUT RAM (written on main_clk, read on the QNICE
+   -- clock, the byte one clock after the engine named it). With the ECC ring (2) too: nothing
+   -- checks a sector on its way to the card, and it is only 2 KB.
    g_buf_dist : if G_LUTRAM /= 0 generate
       type t_wbuf is array (0 to 512 * C_WSLOTS - 1) of std_logic_vector(7 downto 0);
       signal wbuf : t_wbuf;
