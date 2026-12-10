@@ -12,7 +12,9 @@
 -- waits (until 2026-11-07 a full FIFO kept a release by overwriting the newest entry, which lost
 -- another release when that one was a release: tapping Shift+F7 for F8 while the PC did not
 -- read the keyboard left F7 down for good, and with it the PC's Shift held back). Each event
--- becomes its scan codes in a 16-byte queue for ps2_device.
+-- becomes up to three items (a scan code's make or break, or a reply byte) that go to
+-- ps2_device one byte at a time; the next event waits in the FIFO until they are out (until
+-- 2026-12-10 the bytes of up to eight went into a 16-byte queue in one clock: 2,700 LUTs).
 -- A sweep, one key per clock, is the safety net: a key this module holds (its make went out,
 -- or it holds the PC's Shift back) that the matrix has up while no event waits gets its
 -- release then. rst_i is the PC's reset too (mega65.vhd): the BIOS sends the keyboard nothing,
@@ -40,7 +42,8 @@
 --
 -- The controller's commands: FF reset (FA AA), FE resend, F6 defaults, F5 disable, F4 enable,
 -- F3 typematic, F2 identify (FA AB 83), F0 scan code set (set 2 only), EE echo, ED LEDs (there
--- are none to set); anything else is acknowledged (FA). A command drops the queued scan codes.
+-- are none to set); anything else is acknowledged (FA). A command drops the rest of what is
+-- being sent (the events still in the FIFO stay).
 --
 -- Licensed under GPL v3
 ----------------------------------------------------------------------------------
@@ -237,13 +240,37 @@ architecture synthesis of pc_keyboard is
    signal ev_cnt     : unsigned(5 downto 0) := (others => '0');
    signal ev_pop     : std_logic;
 
-   -- The byte queue to ps2_device
-   type t_queue is array (0 to 15) of std_logic_vector(7 downto 0);
-   signal q          : t_queue := (others => (others => '0'));
-   signal q_wr       : unsigned(3 downto 0) := (others => '0');
-   signal q_rd       : unsigned(3 downto 0) := (others => '0');
-   signal q_cnt      : unsigned(4 downto 0) := (others => '0');
+   -- What goes to ps2_device: up to three items in order. An item is a scan code's make (E0
+   -- first when the code has it), its break (E0, F0, the code) or a reply byte; its flags clear
+   -- as their bytes go, so the first valid item's first flag gives the next byte.
+   type t_item is record
+      valid : std_logic;
+      e0    : std_logic;
+      f0    : std_logic;
+      code  : std_logic_vector(7 downto 0);
+   end record t_item;
+   type t_items is array (0 to 2) of t_item;
+   constant I_NONE   : t_item := (valid => '0', e0 => '0', f0 => '0', code => x"00");
+   signal items      : t_items := (others => I_NONE);
+   signal cur        : integer range 0 to 2;
+   signal sending    : std_logic;
+   signal tx_byte    : std_logic_vector(7 downto 0);
    signal last_tx    : std_logic_vector(7 downto 0) := x"AA";
+
+   function make_of(c : t_code) return t_item is
+   begin
+      return (valid => '1', e0 => c(8), f0 => '0', code => c(7 downto 0));
+   end function make_of;
+
+   function break_of(c : t_code) return t_item is
+   begin
+      return (valid => '1', e0 => c(8), f0 => '1', code => c(7 downto 0));
+   end function break_of;
+
+   function byte_of(b : std_logic_vector(7 downto 0)) return t_item is
+   begin
+      return (valid => '1', e0 => '0', f0 => '0', code => b);
+   end function byte_of;
 
    -- The keyboard's state as the PC knows it
    signal scan_en    : std_logic := '1';
@@ -274,8 +301,6 @@ architecture synthesis of pc_keyboard is
    signal rep_cnt    : unsigned(9 downto 0) := (others => '0');
    signal rep_due    : std_logic := '0';
 
-   type t_bytes is array (0 to 7) of std_logic_vector(7 downto 0);
-
    -- The typematic delay, 250 ms * (D + 1), in 240 Hz ticks minus one
    function delay_ticks(d : std_logic_vector(1 downto 0)) return unsigned is
    begin
@@ -289,8 +314,15 @@ architecture synthesis of pc_keyboard is
 
 begin
 
-   tx_valid_o <= '1' when q_cnt /= 0 else '0';
-   tx_data_o  <= q(to_integer(q_rd));
+   sending <= items(0).valid or items(1).valid or items(2).valid;
+   cur     <= 0 when items(0).valid = '1' else
+              1 when items(1).valid = '1' else
+              2;
+   tx_byte <= x"E0" when items(cur).e0 = '1' else
+              x"F0" when items(cur).f0 = '1' else
+              items(cur).code;
+   tx_valid_o <= sending;
+   tx_data_o  <= tx_byte;
 
    ev_wait <= '1' when ev_cnt /= 0 else '0';
    dbg_o <= '0' & std_logic_vector(to_unsigned(heal_last, 7)) & std_logic_vector(heals) &
@@ -342,45 +374,15 @@ begin
    ---------------------------------------------------------------------------------------------
 
    p_keyboard : process (clk_i)
-      variable v_b     : t_bytes;
-      variable v_n     : natural range 0 to 8;
-      variable v_flush : boolean;
-      variable v_pop   : boolean;
+      variable v_items : t_items;
       variable v_ev    : std_logic_vector(7 downto 0);
-      variable v_num   : natural range 0 to 127;
+      variable v_num   : natural range 0 to 79;
       variable v_var   : std_logic_vector(1 downto 0);
       variable v_code  : t_code;
       variable v_defaults : boolean;
-      variable v_qbase : unsigned(3 downto 0);
-
-      procedure add(b : std_logic_vector(7 downto 0)) is
-      begin
-         v_b(v_n) := b;
-         v_n      := v_n + 1;
-      end procedure add;
-
-      procedure send_make(c : t_code) is
-      begin
-         if c(8) = '1' then
-            add(x"E0");
-         end if;
-         add(c(7 downto 0));
-      end procedure send_make;
-
-      procedure send_break(c : t_code) is
-      begin
-         if c(8) = '1' then
-            add(x"E0");
-         end if;
-         add(x"F0");
-         add(c(7 downto 0));
-      end procedure send_break;
-
    begin
       if rising_edge(clk_i) then
-         v_n        := 0;
-         v_flush    := false;
-         v_pop      := false;
+         v_items    := items;
          v_defaults := false;
          ev_pop     <= '0';
 
@@ -422,55 +424,54 @@ begin
             tick_cnt <= tick_cnt + 1;
          end if;
 
-         -- The device took a byte
-         if q_cnt /= 0 and tx_ready_i = '1' then
-            last_tx <= q(to_integer(q_rd));
-            q_rd    <= q_rd + 1;
-            v_pop   := true;
+         -- The device took a byte: the item's next one, or the next item
+         if sending = '1' and tx_ready_i = '1' then
+            last_tx <= tx_byte;
+            if items(cur).e0 = '1' then
+               v_items(cur).e0 := '0';
+            elsif items(cur).f0 = '1' then
+               v_items(cur).f0 := '0';
+            else
+               v_items(cur).valid := '0';
+            end if;
          end if;
 
          if rx_valid_i = '1' then
-            -- A command: it drops the queued scan codes
-            v_flush := true;
+            -- A command: it drops the rest of what is being sent
+            v_items := (others => I_NONE);
+            v_items(0) := byte_of(x"FA");
             if arg_cmd /= x"00" and unsigned(rx_data_i) < 16#ED# then
-               add(x"FA");
                if arg_cmd = x"F3" then
                   typematic <= rx_data_i(6 downto 0);
                elsif arg_cmd = x"F0" and rx_data_i = x"00" then
-                  add(x"02");                    -- scan code set 2
+                  v_items(1) := byte_of(x"02");  -- scan code set 2
                end if;
                arg_cmd <= x"00";
             else
                arg_cmd <= x"00";
                case rx_data_i is
                   when x"FF" =>                  -- reset: self-test passed
-                     add(x"FA");
-                     add(x"AA");
+                     v_items(1) := byte_of(x"AA");
                      v_defaults := true;
                      scan_en    <= '1';
                   when x"FE" =>                  -- resend
-                     add(last_tx);
+                     v_items(0) := byte_of(last_tx);
                   when x"F6" =>                  -- defaults
-                     add(x"FA");
                      v_defaults := true;
                   when x"F5" =>                  -- defaults, scanning off
-                     add(x"FA");
                      v_defaults := true;
                      scan_en    <= '0';
                   when x"F4" =>                  -- scanning on
-                     add(x"FA");
                      scan_en <= '1';
                   when x"F2" =>                  -- identify: an MF2 keyboard
-                     add(x"FA");
-                     add(x"AB");
-                     add(x"83");
+                     v_items(1) := byte_of(x"AB");
+                     v_items(2) := byte_of(x"83");
                   when x"EE" =>                  -- echo
-                     add(x"EE");
+                     v_items(0) := byte_of(x"EE");
                   when x"F3" | x"F0" | x"ED" =>  -- a byte follows
-                     add(x"FA");
                      arg_cmd <= rx_data_i;
                   when others =>
-                     add(x"FA");
+                     null;
                end case;
             end if;
             if v_defaults then
@@ -483,7 +484,7 @@ begin
                rep_due   <= '0';
             end if;
 
-         elsif (ev_cnt /= 0 or sw_hit = '1') and ev_pop = '0' and q_cnt <= 8 then
+         elsif (ev_cnt /= 0 or sw_hit = '1') and ev_pop = '0' and sending = '0' then
             -- A key event (ev_pop = '0': the FIFO's count is a cycle behind a pop), or with no
             -- event waiting, the release of a key the sweep found up (sw_hit is a clock old:
             -- a press since then is an event, and an event taken since then sets ev_pop)
@@ -499,17 +500,19 @@ begin
             if v_num = K_LSHIFT or v_num = K_RSHIFT then
                if v_num = K_LSHIFT then
                   phys_l <= v_ev(7);
+                  v_code := C_BASE(K_LSHIFT);
                else
                   phys_r <= v_ev(7);
+                  v_code := C_BASE(K_RSHIFT);
                end if;
                if v_ev(7) = '1' then
                   rep_on <= '0';
                   if scan_en = '1' and supp = 80 then
-                     send_make(C_BASE(v_num));
+                     v_items(0) := make_of(v_code);
                      if v_num = K_LSHIFT then sent_l <= '1'; else sent_r <= '1'; end if;
                   end if;
                elsif (v_num = K_LSHIFT and sent_l = '1') or (v_num = K_RSHIFT and sent_r = '1') then
-                  send_break(C_BASE(v_num));
+                  v_items(0) := break_of(v_code);
                   if v_num = K_LSHIFT then sent_l <= '0'; else sent_r <= '0'; end if;
                end if;
             elsif v_num = K_MEGA then
@@ -532,19 +535,19 @@ begin
                if scan_en = '1' then
                   -- the PC's Shift as the key wants it, until its release (supp)
                   if v_code(10 downto 9) = M_UP and supp = 80 then
-                     if sent_l = '1' then send_break(C_BASE(K_LSHIFT)); end if;
-                     if sent_r = '1' then send_break(C_BASE(K_RSHIFT)); end if;
+                     if sent_l = '1' then v_items(0) := break_of(C_BASE(K_LSHIFT)); end if;
+                     if sent_r = '1' then v_items(1) := break_of(C_BASE(K_RSHIFT)); end if;
                      sent_l <= '0';
                      sent_r <= '0';
                      supp   <= v_num;
                   elsif v_code(10 downto 9) = M_DOWN and supp = 80 then
                      if sent_l = '0' and sent_r = '0' then
-                        send_make(C_BASE(K_LSHIFT));
+                        v_items(0) := make_of(C_BASE(K_LSHIFT));
                         sent_l <= '1';
                      end if;
                      supp <= v_num;
                   end if;
-                  send_make(v_code);
+                  v_items(2) := make_of(v_code);
                   if v_num /= K_CTRL and v_num /= K_ALT then
                      rep_on   <= '1';
                      rep_code <= v_code;
@@ -553,7 +556,7 @@ begin
                   end if;
                end if;
             else
-               -- A release: the code its press sent
+               -- A release: the code its press sent, then the PC's Shift as the shift keys are
                v_code := lookup(v_num, key_var(v_num));
                key_var(v_num) <= V_NONE;
                if v_code /= C_NONE then
@@ -562,21 +565,21 @@ begin
                      rep_due <= '0';
                   end if;
                   if scan_en = '1' then
-                     send_break(v_code);
+                     v_items(0) := break_of(v_code);
                   end if;
                end if;
                if supp = v_num then
                   supp <= 80;
                   if scan_en = '1' then
                      if phys_l = '1' and sent_l = '0' then
-                        send_make(C_BASE(K_LSHIFT));
+                        v_items(1) := make_of(C_BASE(K_LSHIFT));
                      elsif phys_l = '0' and sent_l = '1' then
-                        send_break(C_BASE(K_LSHIFT));
+                        v_items(1) := break_of(C_BASE(K_LSHIFT));
                      end if;
                      if phys_r = '1' and sent_r = '0' then
-                        send_make(C_BASE(K_RSHIFT));
+                        v_items(2) := make_of(C_BASE(K_RSHIFT));
                      elsif phys_r = '0' and sent_r = '1' then
-                        send_break(C_BASE(K_RSHIFT));
+                        v_items(2) := break_of(C_BASE(K_RSHIFT));
                      end if;
                      sent_l <= phys_l;
                      sent_r <= phys_r;
@@ -584,46 +587,17 @@ begin
                end if;
             end if;
 
-         elsif rep_due = '1' and q_cnt <= 14 then
+         elsif rep_due = '1' and sending = '0' then
             rep_due <= '0';
             if scan_en = '1' then
-               send_make(rep_code);
+               v_items(0) := make_of(rep_code);
             end if;
          end if;
 
-         -- Into the queue (a command first empties it; a byte the device took this cycle went)
-         if v_flush then
-            if v_pop then
-               v_qbase := q_rd + 1;
-            else
-               v_qbase := q_rd;
-            end if;
-            for i in 0 to 7 loop
-               if i < v_n then
-                  q(to_integer(v_qbase + i)) <= v_b(i);
-               end if;
-            end loop;
-            q_rd  <= v_qbase;
-            q_wr  <= v_qbase + v_n;
-            q_cnt <= to_unsigned(v_n, 5);
-         else
-            for i in 0 to 7 loop
-               if i < v_n then
-                  q(to_integer(q_wr + i)) <= v_b(i);
-               end if;
-            end loop;
-            q_wr <= q_wr + v_n;
-            if v_pop then
-               q_cnt <= q_cnt + v_n - 1;
-            else
-               q_cnt <= q_cnt + v_n;
-            end if;
-         end if;
+         items <= v_items;
 
          if rst_i = '1' then
-            q_wr      <= (others => '0');
-            q_rd      <= (others => '0');
-            q_cnt     <= (others => '0');
+            items     <= (others => I_NONE);
             scan_en   <= '1';
             arg_cmd   <= x"00";
             typematic <= "0101011";
