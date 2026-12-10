@@ -401,6 +401,8 @@ ARCHITECTURE rtl OF ascal IS
   SIGNAL avl_dw,avl_dr : unsigned(N_DW-1 DOWNTO 0);
   SIGNAL avl_wr : std_logic;
   SIGNAL avl_readdataack,avl_readack : std_logic;
+  SIGNAL avl_bcnt : natural RANGE 0 TO BLEN-1 := 0;  -- M2M-UPSTREAM wad-reset: beats of the burst arriving
+  SIGNAL avl_wadrst : std_logic := '0';              -- avl_wad's reset waits for the burst's end
   SIGNAL avl_radrs,avl_wadrs : unsigned(31 DOWNTO 0);
   SIGNAL avl_i_offset0,avl_o_offset0 : unsigned(31 DOWNTO 0);
   SIGNAL avl_i_offset1,avl_o_offset1 : unsigned(31 DOWNTO 0);
@@ -1705,6 +1707,8 @@ BEGIN
       avl_readdataack<='0';
       avl_readack<='0';
       avl_read_i<='0';
+      avl_bcnt<=0;
+      avl_wadrst<='0';
       -- M2M-UPSTREAM reset-write (z486 for MEGA65, 2026-10-31): the write request resets
       -- too. It held through the reset: a reset during an input write burst left it high,
       -- the HyperRAM side (reset with ascal, M2M's hr_rst) took it for a new burst and
@@ -1829,13 +1833,33 @@ BEGIN
       IF avl_readdatavalid='1' THEN
         avl_wr<='1';
         avl_wad<=(avl_wad+1) MOD (2*BLEN);
-        IF (avl_wad MOD BLEN)=BLEN-2 THEN
+        -- M2M-UPSTREAM wad-reset (z486 for MEGA65, 2026-12): the burst's last beat by its own count. Original:
+        -- IF (avl_wad MOD BLEN)=BLEN-2 THEN, the same beat while avl_wad was reset between
+        -- bursts only. A read still under way at the frame's avl_wad reset (the fetch runs
+        -- late in the frames of a mode change: 24 bursts a line with the PC's picture
+        -- written as well) then had its last beat at another count: its acknowledge came
+        -- with the next burst, each one after it a burst late, and the frame's last one
+        -- never (the next reset). o_readlev stayed one up for good: one read at a time
+        -- instead of two (fetches late: lines of an older picture line every 76 lines at
+        -- 1024x768), and after a second time none at all (the picture stood, black when
+        -- it happened in a cleared screen), until the core was loaded again.
+        IF avl_bcnt=BLEN-1 THEN
+          avl_bcnt<=0;
           avl_readdataack<=NOT avl_readdataack;
+        ELSE
+          avl_bcnt<=avl_bcnt+1;
         END IF;
       END IF;
 
+      -- M2M-UPSTREAM wad-reset: between two bursts only (a read under way first ends in its half
+      -- of the buffer). Original: IF avl_o_vs_sync='0' AND avl_o_vs='1' THEN avl_wad<=...
       IF avl_o_vs_sync='0' AND avl_o_vs='1' THEN
+        avl_wadrst<='1';
+      END IF;
+      IF (avl_wadrst='1' OR (avl_o_vs_sync='0' AND avl_o_vs='1')) AND
+        avl_bcnt=0 AND avl_readdatavalid='0' THEN
         avl_wad<=2*BLEN-1;
+        avl_wadrst<='0';
       END IF;
       
       --------------------------------------------
