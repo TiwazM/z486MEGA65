@@ -80,6 +80,20 @@ Rules (Megamiga's):
     buffer registers instead of one call per byte. The slot's byte read
     selects that controller and leaves it selected. The QNICE side is
     Johan Smolinski's MegaX change, in the submodule from v0.4.1.
+  - `sd-stop-after-block` (`M2M/vhdl/QNICE/sdhost.vhd`; MegaPPC 17ba34b,
+    2026-12-11, z486 the same day): in SPI mode an engine read run that a
+    QNICE command preempts before the card's first data token takes that one
+    block, drops it (`p_drop`: not stored, not counted) and only then sends
+    CMD12. MegaPPC's card (back slot, SPI) answered the read that followed a
+    CMD12 sent straight behind CMD18 with 512 zeros and a valid CRC: FAT
+    sectors of zeros in the firmware (`FAT32$ERR_CHAIN`, files not found, an
+    empty file browser), with no error anywhere. z486 has the same controller
+    and the same parked runs (`disk_sd.vhd`): MegaPPC's bench failed all 18 of
+    its SPI cases on it. z486 also clears `p_drop` at the controller's reset
+    (a reset during the dropped block would drop the next read too, with no
+    error). The native bus's path is unchanged. Benches
+    `CORE/sim/run_sdhost_qmix.sh` (36 cases, the card model's `G_ABORT_ZERO`)
+    and `run_sdhost.sh`.
 - `.xpr` SFType values: only `VHDL2008`, `SVerilog` or none (anything else
   makes Vivado crash on project open).
 - To update: copy Megamiga's `M2M/` again (tracked files only), move the

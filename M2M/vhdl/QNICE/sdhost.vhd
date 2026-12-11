@@ -387,6 +387,7 @@ architecture synthesis of sdhost is
    signal dr_s      : std_logic_vector(2 downto 0) := "000"; -- its status
    signal dr_busy   : std_logic := '0';                     -- found: the busy now
    signal p_ok      : std_logic := '0';     -- outcome of the transfer being ended
+   signal p_drop    : std_logic := '0';     -- the block being read is clocked out and dropped
    signal cs        : std_logic := '1';
 
    -- operation
@@ -1932,14 +1933,24 @@ begin
 
             when P_RD_TOKEN =>
                -- flow control at byte boundaries: no clock while block blk_k has no room
-               if e_room = '0' then
+               -- MegaPPC 2026-12-11, z486 the same day (M2M-UPSTREAM sd-stop-after-block; MegaPPC
+               -- 17ba34b, z486 has the same controller and disk_sd's parked runs): a transfer that has to
+               -- end while it waits here (QNICE's command, the engine's abort) is not stopped
+               -- at once. On the board (M8k, the external card on the SPI bus) a CMD12 sent
+               -- 70..140 us after the CMD18, before the card's first data token, made the card
+               -- give the block read NEXT as 512 zeros with a right CRC (zero): the firmware
+               -- read a FAT sector as zeros right after disk_sd had started its read run again
+               -- ("Cannot read the image file", an empty file browser). The block the card has
+               -- ready is clocked out and dropped (p_drop: not stored, not counted, the engine
+               -- asks for it again), then CMD12 follows a whole block as at every other end.
+               if e_room = '0' and p_drop = '0' then
                   if ld then
                      run <= '0';
                   elsif run = '0' then
                      tmo <= C_TMO_READ;
                      if preempt = '1' then
-                        p_ok <= '1';
-                        st   <= P_RD_END;
+                        p_drop <= '1';
+                        run    <= '1';
                      end if;
                   end if;
                else
@@ -1966,7 +1977,9 @@ begin
                   p_new <= '0';
                   if bidx < 512 then
                      crc_l(15 downto 0) <= crc16_byte(crc_l(15 downto 0), p_byte);
-                     if op_eng = '1' then
+                     if p_drop = '1' then
+                        null;                      -- sd-stop-after-block: not stored
+                     elsif op_eng = '1' then
                         e_rd_we   <= '1';
                         e_rd_idx  <= bidx(8 downto 0);
                         e_rd_data <= p_byte;
@@ -1979,7 +1992,10 @@ begin
                      crc_rx(15 downto 0) <= crc_rx(7 downto 0) & p_byte;
                   end if;
                   if bidx = 513 then
-                     if (crc_rx(7 downto 0) & p_byte) /= crc_l(15 downto 0) then
+                     if p_drop = '1' then          -- sd-stop-after-block: the dropped block
+                        p_ok <= '1';               -- is over (its CRC does not matter)
+                        st   <= P_RD_END;
+                     elsif (crc_rx(7 downto 0) & p_byte) /= crc_l(15 downto 0) then
                         p_ok <= '0';
                         st   <= P_RD_END;
                      else
@@ -2004,6 +2020,7 @@ begin
             -- end of a read: CMD12 for a multi-block read, then deselect
             when P_RD_END =>
                run <= '1';
+               p_drop <= '0';
                if op_multi = '1' then
                   do_cmd(12, x"00000000", R_R1B, P_RD_END2);
                else
@@ -2247,6 +2264,10 @@ begin
             end if;
             e_busy     <= '0';
             e_pend     <= '0';
+            -- z486 2026-12-11 (sd-stop-after-block): a reset while a block is being dropped
+            -- must not carry p_drop into the next read, which would then be dropped as well
+            -- and still end with p_ok (QNICE: the old buffer, no error)
+            p_drop     <= '0';
          end if;
       end if;
    end process ctrl;

@@ -84,6 +84,11 @@ entity sd_card_model is
       G_R1B_LEN     : natural := 40;     -- an R1b command's busy (CMD7, CMD12)
       G_DRESP_LATE  : natural := 0;
       G_BLOCKS      : natural := 64;
+      -- MegaPPC 2026-12-11: a card on the board (the external slot, SPI) gave the block read
+      -- next as 512 zeros with a right CRC when a multi-block read had been stopped (CMD12)
+      -- before its first data token was out (QNICE's read ending the engine's read run right
+      -- after its start)
+      G_ABORT_ZERO  : boolean := false;
       G_DEBUG       : boolean := false   -- report every command
    );
    port (
@@ -162,6 +167,8 @@ begin
       variable scmd     : t_bytes;
       variable sn       : natural := 0;
       variable s_multi  : boolean := false;
+      variable s_n18    : natural := 0;        -- bytes clocked since CMD18
+      variable s_zero   : boolean := false;    -- G_ABORT_ZERO: the next block read is zeros
       variable s_blk    : natural := 0;
       variable s_crc    : std_logic_vector(15 downto 0);
 
@@ -288,6 +295,12 @@ begin
       begin
          for k in 1 to G_NAC loop sq_push(x"FF"); end loop;
          sq_push(x"FE");
+         if s_zero then
+            s_zero := false;
+            for i in 0 to 511 loop sq_push(x"00"); end loop;
+            sq_push(x"00"); sq_push(x"00");
+            return;
+         end if;
          for i in 0 to 511 loop
             sq_push(mem((b mod G_BLOCKS) * 512 + i));
             for k in 7 downto 0 loop c := crc16_bit(c, mem((b mod G_BLOCKS) * 512 + i)(k)); end loop;
@@ -474,6 +487,7 @@ begin
             when 17 | 18 =>
                spi_r1(x"00");
                s_multi := idx = 18;
+               s_n18 := 0;
                s_blk := to_integer(unsigned(arg));
                push_block_spi(s_blk);
                s_blk := s_blk + 1;
@@ -511,7 +525,11 @@ begin
             when SP_STREAM =>
                if b(7 downto 6) = "01" then
                   scmd(0) := b; sn := 1; sst := SP_CMD;
+                  if G_ABORT_ZERO and b(5 downto 0) = "001100" and s_n18 <= G_NCR + 1 + G_NAC then
+                     s_zero := true;         -- stopped before its first token was out
+                  end if;
                end if;
+               s_n18 := s_n18 + 1;
             when SP_CMD =>
                scmd(sn) := b;
                sn := sn + 1;
