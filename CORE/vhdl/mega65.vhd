@@ -617,6 +617,34 @@ signal main_kbd_tx_ready      : std_logic;
 signal main_kbd_rx_valid      : std_logic;
 signal main_kbd_rx_data       : std_logic_vector(7 downto 0);
 signal main_dbg_kbd           : std_logic_vector(31 downto 0);   -- pc_keyboard.vhd's readout
+-- Keys typed from outside (C_DEV_PC_CTL 0x0050): QNICE pushes set-2 bytes into
+-- a FIFO; the keyboard's line takes them while the MEGA65 keyboard has been quiet for 2 ms
+signal qnice_kin_push         : std_logic := '0';
+signal qnice_kin_we_d         : std_logic := '0';
+signal qnice_kin_byte         : std_logic_vector(7 downto 0) := (others => '0');
+signal qnice_kin_count        : std_logic_vector(4 downto 0);
+signal main_kin_empty         : std_logic;
+signal main_kin_byte          : std_logic_vector(7 downto 0);
+signal main_kin_take          : std_logic;
+signal main_kin_grant         : std_logic := '0';
+signal main_kin_quiet         : natural range 0 to CORE_CLK_SPEED / 500 := 0;
+-- The mouse from outside (C_DEV_PC_CTL 0x0051 motion, 0x0052 buttons): QNICE pushes entries
+-- (buttons 18..16, dy 15..8, dx 7..0) into a FIFO; pc_mouse.vhd adds them to the port's mouse
+signal qnice_min_push         : std_logic := '0';
+signal qnice_min_we_d         : std_logic := '0';
+signal qnice_min_din          : std_logic_vector(23 downto 0) := (others => '0');
+signal qnice_min_btn          : std_logic_vector(2 downto 0) := "000";
+signal qnice_min_count        : std_logic_vector(4 downto 0);
+signal main_min_empty         : std_logic;
+signal main_min_dout          : std_logic_vector(23 downto 0);
+signal main_min_take          : std_logic;
+signal main_mouse_ext_stb     : std_logic := '0';
+signal main_mouse_ext_dx      : std_logic_vector(7 downto 0) := x"00";
+signal main_mouse_ext_dy      : std_logic_vector(7 downto 0) := x"00";
+signal main_mouse_ext_btn     : std_logic_vector(2 downto 0) := "000";
+signal main_ps2k_valid        : std_logic;     -- into ps2_device: the keyboard's or the FIFO's
+signal main_ps2k_data         : std_logic_vector(7 downto 0);
+signal main_ps2k_ready        : std_logic;
 signal main_kbd_dev_clk       : std_logic;     -- the keyboard's lines
 signal main_kbd_dev_dat       : std_logic;
 signal main_kbd_host_clk      : std_logic;     -- the 8042's lines
@@ -1494,9 +1522,9 @@ begin
       port map (
          clk_i      => main_clk,
          rst_i      => main_rst,
-         tx_valid_i => main_kbd_tx_valid,
-         tx_data_i  => main_kbd_tx_data,
-         tx_ready_o => main_kbd_tx_ready,
+         tx_valid_i => main_ps2k_valid,
+         tx_data_i  => main_ps2k_data,
+         tx_ready_o => main_ps2k_ready,
          rx_valid_o => main_kbd_rx_valid,
          rx_data_o  => main_kbd_rx_data,
          ps2_clk_i  => main_kbd_host_clk,
@@ -1504,6 +1532,72 @@ begin
          ps2_clk_o  => main_kbd_dev_clk,
          ps2_dat_o  => main_kbd_dev_dat
       ); -- i_ps2_keyboard
+
+   -- Keys typed from outside (C_DEV_PC_CTL 0x0050): QNICE's bytes cross to main_clk in a
+   -- 16-byte FIFO. The line belongs to the FIFO from the moment the keyboard has sent nothing
+   -- for 2 ms and the FIFO has a byte, until the FIFO has been empty for 2 ms: so neither
+   -- side's multi-byte sequences (E0 prefixes, pc_keyboard's Shift fix-ups) are split. The
+   -- keyboard waits meanwhile (its tx_ready held low); its answers to the 8042 come after.
+   i_kin_fifo : xpm_fifo_async
+      generic map (
+         FIFO_MEMORY_TYPE    => "distributed",
+         FIFO_WRITE_DEPTH    => 16,
+         WRITE_DATA_WIDTH    => 8,
+         READ_DATA_WIDTH     => 8,
+         READ_MODE           => "fwft",
+         FIFO_READ_LATENCY   => 0,
+         WR_DATA_COUNT_WIDTH => 5,
+         CDC_SYNC_STAGES     => 2,
+         USE_ADV_FEATURES    => "0004"     -- wr_data_count only
+      )
+      port map (
+         rst           => qnice_rst_i,
+         wr_clk        => qnice_clk_i,
+         wr_en         => qnice_kin_push,
+         din           => qnice_kin_byte,
+         wr_data_count => qnice_kin_count,
+         rd_clk        => main_clk,
+         rd_en         => main_kin_take,
+         dout          => main_kin_byte,
+         empty         => main_kin_empty,
+         sleep         => '0',
+         injectsbiterr => '0',
+         injectdbiterr => '0'
+      ); -- i_kin_fifo
+
+   main_ps2k_valid   <= not main_kin_empty when main_kin_grant = '1' else main_kbd_tx_valid;
+   main_ps2k_data    <= main_kin_byte      when main_kin_grant = '1' else main_kbd_tx_data;
+   main_kbd_tx_ready <= main_ps2k_ready and not main_kin_grant;
+   main_kin_take     <= main_kin_grant and not main_kin_empty and main_ps2k_ready;
+
+   p_main_kin : process (main_clk)
+   begin
+      if rising_edge(main_clk) then
+         if main_kin_grant = '0' then
+            if main_kbd_tx_valid = '1' then
+               main_kin_quiet <= 0;
+            elsif main_kin_quiet /= CORE_CLK_SPEED / 500 then
+               main_kin_quiet <= main_kin_quiet + 1;
+            elsif main_kin_empty = '0' then
+               main_kin_grant <= '1';
+               main_kin_quiet <= 0;
+            end if;
+         else
+            if main_kin_empty = '0' then
+               main_kin_quiet <= 0;
+            elsif main_kin_quiet /= CORE_CLK_SPEED / 500 then
+               main_kin_quiet <= main_kin_quiet + 1;
+            else
+               main_kin_grant <= '0';
+               main_kin_quiet <= 0;
+            end if;
+         end if;
+         if main_rst = '1' then
+            main_kin_grant <= '0';
+            main_kin_quiet <= 0;
+         end if;
+      end if;
+   end process p_main_kin;
 
    -- The turbo switch: CAPS LOCK (it latches) down = the CPU at 33 MHz, up = full speed
    -- (z486's throttle, cpu_slow; the keyboard sends the PC nothing for it)
@@ -1619,12 +1713,62 @@ begin
          pin5_i          => main_pot1_y_i,             -- and middle (a mouSTer's activepotlines)
          key_num_i       => main_kb_key_num_i,
          key_pressed_n_i => main_kb_key_pressed_n_i,
+         ext_stb_i       => main_mouse_ext_stb,
+         ext_dx_i        => main_mouse_ext_dx,
+         ext_dy_i        => main_mouse_ext_dy,
+         ext_btn_i       => main_mouse_ext_btn,
          tx_valid_o      => main_mouse_tx_valid,
          tx_data_o       => main_mouse_tx_data,
          tx_ready_i      => main_mouse_tx_ready,
          rx_valid_i      => main_mouse_rx_valid,
          rx_data_i       => main_mouse_rx_data
       ); -- i_pc_mouse
+
+   -- The mouse from outside (C_DEV_PC_CTL 0x0051/0x0052): one entry per clock into pc_mouse
+   i_min_fifo : xpm_fifo_async
+      generic map (
+         FIFO_MEMORY_TYPE    => "distributed",
+         FIFO_WRITE_DEPTH    => 16,
+         WRITE_DATA_WIDTH    => 24,
+         READ_DATA_WIDTH     => 24,
+         READ_MODE           => "fwft",
+         FIFO_READ_LATENCY   => 0,
+         WR_DATA_COUNT_WIDTH => 5,
+         CDC_SYNC_STAGES     => 2,
+         USE_ADV_FEATURES    => "0004"     -- wr_data_count only
+      )
+      port map (
+         rst           => qnice_rst_i,
+         wr_clk        => qnice_clk_i,
+         wr_en         => qnice_min_push,
+         din           => qnice_min_din,
+         wr_data_count => qnice_min_count,
+         rd_clk        => main_clk,
+         rd_en         => main_min_take,
+         dout          => main_min_dout,
+         empty         => main_min_empty,
+         sleep         => '0',
+         injectsbiterr => '0',
+         injectdbiterr => '0'
+      ); -- i_min_fifo
+
+   main_min_take <= not main_min_empty;
+
+   p_main_min : process (main_clk)
+   begin
+      if rising_edge(main_clk) then
+         main_mouse_ext_stb <= '0';
+         if main_min_empty = '0' then
+            main_mouse_ext_stb <= '1';
+            main_mouse_ext_dx  <= main_min_dout(7 downto 0);
+            main_mouse_ext_dy  <= main_min_dout(15 downto 8);
+            main_mouse_ext_btn <= main_min_dout(18 downto 16);
+         end if;
+         if main_rst = '1' then
+            main_mouse_ext_btn <= "000";
+         end if;
+      end if;
+   end process p_main_min;
 
    i_ps2_mouse : entity work.ps2_device
       generic map (
@@ -1804,7 +1948,10 @@ begin
    -- the first 1024 entries instead of the last). Started with main_iot_arm(26) ("timer"), kinds
    -- 0 and 1 take the timer and port 61h too: writes to 40-43h and 61h, reads of 40-42h and
    -- 61h (a program waiting on the speaker timer's output or the refresh bit, SpeedSys).
-   -- Started with main_iot_arm(27) ("gus"), kinds 0 and 1 are the Gravis Ultrasound's ports
+   -- Started with main_iot_arm(27) and (26) ("vga", both bits 3 and 4 of 0x0004), kinds 0 and 1
+   -- are the VGA's ports (3B0-3DF, the reads but the input status 3BA/3DA, which drivers poll)
+   -- and the ET4000/W32's (21xx), nothing else: a display driver's mode set, its bank switches.
+   -- Started with main_iot_arm(27) ("gus") alone, kinds 0 and 1 are the Gravis Ultrasound's ports
    -- (240-24F, 340-347; every write, the reads as kind 1), the DMA controllers and the PICs as
    -- above but for the timer's, keyboard's and mouse's interrupts (specific ends of IRQ 0, 1,
    -- 12 and the cascade, mask changes of IRQ 0-2 and 12: Windows' VPICD masks, ends and
@@ -1835,6 +1982,12 @@ begin
                 p = x"00D0" or p = x"0060" or p = x"0064" or
                 p = x"03F5" or p = x"03F7";                -- the floppy's results, DIR
       end function rd_ok;
+      -- the VGA mode (main_iot_arm(27) and (26)): the VGA's ports and the ET4000/W32's
+      function vga_port (p : std_logic_vector(15 downto 0)) return boolean is
+      begin
+         return p(15 downto 4) = x"03B" or p(15 downto 4) = x"03C" or p(15 downto 4) = x"03D" or
+                p(15 downto 8) = x"21";
+      end function vga_port;
       -- the GUS mode (main_iot_arm(27))
       function gus_port (p : std_logic_vector(15 downto 0)) return boolean is
       begin
@@ -1933,10 +2086,12 @@ begin
                ((main_iot_arm(27) = '0' and
                  (wr_ok(main_dbg_io_wr(23 downto 8), main_iot_arm(26)) or
                   pic_ok(main_dbg_io_wr(23 downto 8), main_dbg_io_wr(7 downto 0), main_iot_imr))) or
-                (main_iot_arm(27) = '1' and
+                (main_iot_arm(27) = '1' and main_iot_arm(26) = '0' and
                  (gus_port(main_dbg_io_wr(23 downto 8)) or dma_port(main_dbg_io_wr(23 downto 8)) or
                   pic_gus_ok(main_dbg_io_wr(23 downto 8), main_dbg_io_wr(7 downto 0),
-                             main_iot_imr, main_iot_imr2)))) and
+                             main_iot_imr, main_iot_imr2))) or
+               (main_iot_arm(27) = '1' and main_iot_arm(26) = '1' and
+                vga_port(main_dbg_io_wr(23 downto 8)))) and
                not (main_iot_arm(25) = '1' and (main_dbg_io_wr(23 downto 8) = x"000C" or
                                                 main_dbg_io_wr(23 downto 8) = x"00D8")) then
                main_iot_entry <= std_logic_vector(main_iot_us) & main_dbg_io_wr(23 downto 8) &
@@ -1944,9 +2099,14 @@ begin
                main_iot_we    <= '1';
             elsif main_dbg_io_rd_stb = '1' and
                   ((main_iot_arm(27) = '0' and rd_ok(main_dbg_io_rd(23 downto 8), main_iot_arm(26))) or
-                   (main_iot_arm(27) = '1' and (gus_port(main_dbg_io_rd(23 downto 8)) or
-                                               main_dbg_io_rd(23 downto 8) = x"0008" or
-                                               main_dbg_io_rd(23 downto 8) = x"00D0"))) and
+                   (main_iot_arm(27) = '1' and main_iot_arm(26) = '0' and
+                    (gus_port(main_dbg_io_rd(23 downto 8)) or
+                     main_dbg_io_rd(23 downto 8) = x"0008" or
+                     main_dbg_io_rd(23 downto 8) = x"00D0")) or
+                   (main_iot_arm(27) = '1' and main_iot_arm(26) = '1' and
+                    vga_port(main_dbg_io_rd(23 downto 8)) and
+                    main_dbg_io_rd(23 downto 8) /= x"03DA" and
+                    main_dbg_io_rd(23 downto 8) /= x"03BA")) and
                   main_dbg_io_rd /= main_iot_last_rd and
                   not (main_iot_arm(25) = '1' and (main_dbg_io_rd(23 downto 8) = x"0008" or
                                                    main_dbg_io_rd(23 downto 8) = x"00D0")) then
@@ -2487,7 +2647,8 @@ begin
    --    0x0004      read: the I/O trace's entries written (p_main_iot); write: start it again
    --                (empty, running; bit 0 = stop at the Sound Blaster's first 1 ms DMA wait,
    --                bit 1 = stop when full, bit 2 = quiet: no DMA flip-flop clears or status
-   --                reads, a polling driver's; bit 3 = the timer too; bit 4 = the GUS mode)
+   --                reads, a polling driver's; bit 3 = the timer too; bit 4 = the GUS mode;
+   --                bits 3 and 4 = the VGA mode: only the VGA's and the W32's ports)
    --    0x0005      read: bit 1 = it is running, bit 0 = it has wrapped (1024 or more);
    --                write: stop it
    --    0x0006      bit 0 = the Sound Blaster takes a new DMA command over a stalled transfer
@@ -2526,6 +2687,14 @@ begin
    --                requests, errors, the last status, ID fields, data fields, CRC errors, writes,
    --                the last ID (C:H, R:N), the buffer's cylinder and flags, the head and state,
    --                the PLL's cell, the index period (100 us), the buffer's slots, the request
+   --    0x0050      write: bits 7..0 = a byte for the PC's keyboard line (set 2, which the
+   --                8042 translates: make, break = F0h make, E0 prefixes), typed from
+   --                outside; read: the bytes still in its FIFO (16 hold)
+   --    0x0051      write: the PC's PS/2 mouse moves by bits 7..0 (dx, right +) and 15..8 (dy, up
+   --                +), signed counts, as if the port's mouse had (pc_mouse.vhd adds them);
+   --                read: the entries still in its FIFO (16 hold)
+   --    0x0052      write: bits 2..0 = the buttons held from outside (left, right, middle),
+   --                added to the port's mouse's until written again
    --    0x1000..1FFF read: the log (p_main_dbg), entry n at 0x1000 + n mod 4096
    --    0x2000..2FFF read: the IDE trace (p_main_trace), event n at 0x2000 + 8 * (n mod 512):
    --                its sequence number, milliseconds, then the event (pc_mgmt.vhd) in four
@@ -2561,7 +2730,33 @@ begin
                qnice_iot_arm(23 downto 21) <= qnice_dev_data_i(2 downto 0);
             elsif qnice_dev_addr_i = x"000000E" then
                qnice_iot_arm(24) <= not qnice_dev_data_i(0);
+            elsif qnice_dev_addr_i = x"0000050" then
+               qnice_kin_byte <= qnice_dev_data_i(7 downto 0);
+            elsif qnice_dev_addr_i = x"0000051" then
+               qnice_min_din <= "00000" & qnice_min_btn & qnice_dev_data_i;
+            elsif qnice_dev_addr_i = x"0000052" then
+               qnice_min_btn <= qnice_dev_data_i(2 downto 0);
+               qnice_min_din <= "00000" & qnice_dev_data_i(2 downto 0) & x"0000";
             end if;
+         end if;
+         -- one push per write to 0x0050, however long the write holds (high one full clock,
+         -- so the FIFO's rising edge sees it once)
+         if qnice_dev_ce_i = '1' and qnice_dev_we_i = '1' and qnice_dev_id_i = C_DEV_PC_CTL and
+            qnice_dev_addr_i = x"0000050" then
+            qnice_kin_we_d <= '1';
+            qnice_kin_push <= not qnice_kin_we_d;
+         else
+            qnice_kin_we_d <= '0';
+            qnice_kin_push <= '0';
+         end if;
+         -- one entry per write to 0x0051 or 0x0052, as for the keyboard
+         if qnice_dev_ce_i = '1' and qnice_dev_we_i = '1' and qnice_dev_id_i = C_DEV_PC_CTL and
+            (qnice_dev_addr_i = x"0000051" or qnice_dev_addr_i = x"0000052") then
+            qnice_min_we_d <= '1';
+            qnice_min_push <= not qnice_min_we_d;
+         else
+            qnice_min_we_d <= '0';
+            qnice_min_push <= '0';
          end if;
          if qnice_rst_i = '1' then
             qnice_pc_roms_ok(0) <= '0';
@@ -2627,6 +2822,8 @@ begin
              to_integer(unsigned(qnice_dev_addr_i(3 downto 0))) = k,
              qnice_phys_snap(255 - 16 * k downto 240 - 16 * k));
       end loop;
+      put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000050", x"00" & "000" & qnice_kin_count);
+      put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000051", x"00" & "000" & qnice_min_count);
       put(v_ctl and qnice_dev_addr_i(27 downto 12) = x"0001", "0000" & qnice_dbg_log_q);
       for k in 0 to 5 loop
          put(v_ctl and qnice_dev_addr_i(27 downto 12) = x"0002" and v_word = k,

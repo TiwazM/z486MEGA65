@@ -92,6 +92,12 @@ entity pc_mouse is
       key_num_i       : in  integer range 0 to 79;
       key_pressed_n_i : in  std_logic;
 
+      -- motion and buttons from outside (mega65.vhd, C_DEV_PC_CTL 0x0051/0x0052): a strobe
+      -- adds dx and dy (counts, right and up +) to the motion, the buttons add to the port's
+      ext_stb_i       : in  std_logic := '0';
+      ext_dx_i        : in  std_logic_vector(7 downto 0) := x"00";
+      ext_dy_i        : in  std_logic_vector(7 downto 0) := x"00";
+      ext_btn_i       : in  std_logic_vector(2 downto 0) := "000";   -- middle, right, left
       tx_valid_o      : out std_logic;              -- to ps2_device
       tx_data_o       : out std_logic_vector(7 downto 0);
       tx_ready_i      : in  std_logic;
@@ -205,6 +211,16 @@ architecture synthesis of pc_mouse is
       end if;
    end function sat;
 
+   function sat8(v : signed(9 downto 0); d : std_logic_vector(7 downto 0)) return signed is
+      variable t : signed(10 downto 0);
+   begin
+      t := resize(v, 11) + resize(signed(d), 11);
+      if t > 511 then return to_signed(511, 10);
+      elsif t < -511 then return to_signed(-511, 10);
+      else return t(9 downto 0);
+      end if;
+   end function sat8;
+
    function period_ms(r : std_logic_vector(7 downto 0)) return unsigned is
    begin
       case to_integer(unsigned(r)) is
@@ -224,8 +240,9 @@ begin
    tx_data_o  <= q(to_integer(q_rd));
 
    -- middle: an Amiga mouse's pin 5; right: F13, a 1351's pin 1, or an Amiga mouse's pin 9
-   btn     <= (not c1351 and held5) &
-              (rmb or (c1351 and not s2(0)) or (not c1351 and held9)) & not s2(4);
+   btn     <= ((not c1351 and held5) or ext_btn_i(2)) &
+              (rmb or (c1351 and not s2(0)) or (not c1351 and held9) or ext_btn_i(1)) &
+              (not s2(4) or ext_btn_i(0));
    c1351_o <= c1351;
 
    -- A 1351: the paddle values settle (the framework crosses them bit by bit), a new one moves
@@ -505,6 +522,10 @@ begin
          else                                    -- a 1351: its motion, spread out (p_smooth)
             v_x := sat(v_x, sm_x);
             v_y := sat(v_y, sm_y);
+         end if;
+         if ext_stb_i = '1' then               -- motion from outside
+            v_x := sat8(v_x, ext_dx_i);
+            v_y := sat8(v_y, ext_dy_i);
          end if;
          hq <= v_h;
          vq <= v_v;

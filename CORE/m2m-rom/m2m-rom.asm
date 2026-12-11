@@ -913,6 +913,24 @@ CUSTOM_MSG      XOR     R8, R8
 ;   D dddd wwww aaaa nnnn    read n words at a (0x8000..0x8FFF) of device d,
 ;                            4K window w
 ;   P dddd wwww aaaa vvvv    write v at a of device d, window w
+;   M uuuu <path> CR         mount the image <path> (from the SD card's root,
+;                            up to 99 characters, each within ~10 ms) as
+;                            unit u (0 A:, 1 B:, 2 the hard disk, 3 the
+;                            CD-ROM), as the menu does; "?" if it is not
+;                            there or not an image. The CD-ROM's image is
+;                            opened from its folder (a cue sheet names its
+;                            files relative to it), then back to the root
+;   E uuuu                   eject unit u
+;   K vvvv                   menu keys v (M2M$KEY_* bits, high active) as if
+;                            newly pressed: KEYB$GETKEY returns them (HELP
+;                            opens the menu, the cursor keys, RETURN ...)
+;   Z dddd wwww aaaa pppp    read p pixels of three bytes from a of device d,
+;                            window w (a word's low byte first, on into the
+;                            next windows), run-length coded: one line of
+;                            eight hex digits per run, the pixel's three
+;                            bytes and the run's length (01..FF), no
+;                            separators (a screenshot off the scaler's
+;                            buffer in a fraction of D's time)
 ; Reads answer as the monitor's M D does (lines "AAAA: WWWW ..." of eight
 ; words); every command ends with "QMON> ", a broken one after "?". Any other
 ; byte is ignored. The Shell's device and window are put back afterwards.
@@ -936,7 +954,126 @@ HANDLE_CORE_IO  SYSCALL(enter, 1)
                 RBRA    _HCIO_DEV, Z
                 CMP     0x0050, R6              ; 'P'
                 RBRA    _HCIO_DEV, Z
+                CMP     0x005A, R6              ; 'Z'
+                RBRA    _HCIO_DEV, Z
+                CMP     0x004D, R6              ; 'M'
+                RBRA    _HCIO_MNT, Z
+                CMP     0x0045, R6              ; 'E'
+                RBRA    _HCIO_EJ, Z
+                CMP     0x004B, R6              ; 'K'
+                RBRA    _HCIO_KEY, Z
                 RBRA    _HCIO_RET, 1
+
+_HCIO_KEY       RSUB    SER_HEX4, 1             ; the keys
+                RBRA    _HCIO_ERR, !C
+                MOVE    KEYB_NEWKEYS, R0
+                OR      R8, @R0
+                RBRA    _HCIO_OK, 1
+
+_HCIO_EJ        RSUB    SER_HEX4, 1             ; the unit
+                RBRA    _HCIO_ERR, !C
+                CMP     R8, 3                   ; N: R8 > 3 (as HDD_REM_FILE's
+                RBRA    _HCIO_ERR, N            ; length check): above 3
+                MOVE    R8, R2                  ; R2: the unit
+                MOVE    R8, R9
+                RSUB    DISK_EJECT, 1
+                MOVE    PC_DEV_DISK, R0         ; its menu line: not loaded
+                ADD     R2, R0                  ; (DISK_AUTO_NAME set it
+                MOVE    M2M$RAMROM_DEV, R1      ; loaded)
+                MOVE    R0, @R1
+                MOVE    M2M$RAMROM_4KWIN, R1
+                MOVE    CRTROM_CSR_4KWIN, @R1
+                MOVE    CRTROM_CSR_STATUS, R1
+                MOVE    CRTROM_CSR_ST_IDLE, @R1
+                MOVE    DAN_PEND, R0            ; no name pending
+                ADD     R2, R0
+                MOVE    0, @R0
+                CMP     2, R2                   ; the hard disk: remembered
+                RBRA    _HCIO_OK, !Z            ; as none, as the menu does
+                RSUB    HDD_REM_NONE, 1
+                RBRA    _HCIO_OK, 1
+
+_HCIO_MNT       RSUB    SER_HEX4, 1             ; the unit
+                RBRA    _HCIO_ERR, !C
+                CMP     R8, 3                   ; N: above 3
+                RBRA    _HCIO_ERR, N
+                MOVE    R8, R2                  ; R2: the unit
+                MOVE    SER_PATH, R3            ; R3: the path so far
+                MOVE    R3, R7
+                ADD     SER_PATH_MAX, R7        ; R7: its end (the zero)
+_HCIO_MCH       RSUB    SER_CHAR, 1
+                RBRA    _HCIO_ERR, !C
+                CMP     0x000D, R8              ; CR or LF: the end
+                RBRA    _HCIO_MGO, Z
+                CMP     0x000A, R8
+                RBRA    _HCIO_MGO, Z
+                CMP     R3, R7
+                RBRA    _HCIO_ERR, Z            ; too long
+                MOVE    R8, @R3++
+                RBRA    _HCIO_MCH, 1
+_HCIO_MGO       MOVE    0, @R3
+                RSUB    SDC$HOMEDEV, 1          ; R8: the device handle
+                CMP     0, R9
+                RBRA    _HCIO_ERR, !Z           ; no card
+                MOVE    R8, R7                  ; R7: the device handle
+                MOVE    SER_PATH, R10           ; R10: what DISK_AUTO opens
+                XOR     R6, R6                  ; R6: 1 = in the image's folder
+                CMP     3, R2                   ; the CD-ROM: from the image's
+                RBRA    _HCIO_MAU, !Z           ; folder, as PREP_START does
+                MOVE    SER_PATH, R4            ; (cdimage.asm opens a cue
+                XOR     R5, R5                  ; sheet's FILEs relative to the
+_HCIO_MSL       CMP     0, @R4                  ; current folder)
+                RBRA    _HCIO_MSE, Z            ; R5: the path's last '/'
+                CMP     0x002F, @R4
+                RBRA    _HCIO_MSN, !Z
+                MOVE    R4, R5
+_HCIO_MSN       ADD     1, R4
+                RBRA    _HCIO_MSL, 1
+_HCIO_MSE       CMP     0, R5
+                RBRA    _HCIO_MAU, Z            ; no folder in it: as it is
+                MOVE    CD_AUTO_ROOT, R9        ; "/name": the root
+                CMP     SER_PATH, R5
+                RBRA    _HCIO_MCD, Z
+                MOVE    0, @R5                  ; else the path up to the
+                MOVE    SER_PATH, R9            ; '/', for the moment
+_HCIO_MCD       XOR     R10, R10
+                SYSCALL(f32_cd, 1)
+                MOVE    0x002F, @R5             ; the path whole again
+                CMP     0, R9
+                RBRA    _HCIO_ERR, !Z           ; no such folder
+                MOVE    1, R6
+                MOVE    R7, R8
+                MOVE    R5, R10                 ; the name after the '/'
+                ADD     1, R10
+_HCIO_MAU       MOVE    R2, R9
+                RSUB    DISK_AUTO, 1            ; as at the start: the menu
+                MOVE    0, R4                   ; line shows its name
+                RBRA    _HCIO_MRT, !C
+                MOVE    1, R4                   ; R4: 1 = mounted
+_HCIO_MRT       CMP     0, R6
+                RBRA    _HCIO_MCK, Z
+                MOVE    R7, R8                  ; back to the root
+                MOVE    CD_AUTO_ROOT, R9
+                XOR     R10, R10
+                SYSCALL(f32_cd, 1)
+_HCIO_MCK       CMP     0, R4
+                RBRA    _HCIO_ERR, Z
+                MOVE    SER_NTAB, R0            ; the name into the unit's own
+                ADD     R2, R0                  ; buffer: DISK_AUTO_NAME keeps
+                MOVE    @R0, R9                 ; a pointer, and SER_PATH is the
+                MOVE    SER_PATH, R8            ; next command's
+                SYSCALL(strcpy, 1)
+                MOVE    R9, R8
+                MOVE    R2, R9
+                RSUB    DISK_AUTO_NAME, 1
+                CMP     2, R2                   ; the hard disk: remembered as
+                RBRA    _HCIO_OK, !Z            ; the menu does (HDD_REM_FILE),
+                MOVE    SER_PATH, R8            ; the next start mounts it
+                MOVE    HDD_PATH, R9
+                SYSCALL(strcpy, 1)
+                MOVE    HDD_KEY, R8
+                RSUB    CFGS_SET, 1
+                RBRA    _HCIO_OK, 1
 
 _HCIO_DEV       RSUB    SER_HEX4, 1             ; the device
                 RBRA    _HCIO_ERR, !C
@@ -947,6 +1084,8 @@ _HCIO_DEV       RSUB    SER_HEX4, 1             ; the device
                 MOVE    R2, @R0
                 MOVE    M2M$RAMROM_4KWIN, R0
                 MOVE    R8, @R0
+                CMP     0x005A, R6
+                RBRA    _HCIO_RLE, Z
                 CMP     0x0044, R6
                 RBRA    _HCIO_WR, !Z            ; 'P': on as 'W'
 
@@ -982,6 +1121,68 @@ _HCIO_WR        RSUB    SER_HEX4, 1             ; the address
                 RBRA    _HCIO_ERR, !C
                 MOVE    R8, @R2
                 RBRA    _HCIO_OK, 1
+
+_HCIO_RLE       RSUB    SER_HEX4, 1             ; the address
+                RBRA    _HCIO_ERR, !C
+                MOVE    R8, R2                  ; R2: the word's address
+                RSUB    SER_HEX4, 1             ; the pixels
+                RBRA    _HCIO_ERR, !C
+                MOVE    R8, R3                  ; R3: pixels left
+                CMP     0, R3
+                RBRA    _HCIO_OK, Z
+                XOR     R7, R7                  ; R7: 0 = the low byte is next
+                SYSCALL(crlf, 1)
+                RSUB    _HCIO_GETP, 1
+_HCIO_RLE1      MOVE    R12, R9                 ; a run begins: R9, R10 its
+                MOVE    R1, R10                 ; pixel, R11 its length
+                XOR     R11, R11
+_HCIO_RLE2      ADD     1, R11
+                SUB     1, R3
+                RBRA    _HCIO_RLE3, Z           ; the last pixel
+                RSUB    _HCIO_GETP, 1
+                CMP     R12, R9
+                RBRA    _HCIO_RLE3, !Z
+                CMP     R1, R10
+                RBRA    _HCIO_RLE3, !Z
+                CMP     255, R11
+                RBRA    _HCIO_RLE2, !Z
+_HCIO_RLE3      MOVE    R9, R8                  ; the run: bytes 0 and 1,
+                SYSCALL(puthex, 1)
+                MOVE    R10, R8                 ; byte 2 and the length
+                SWAP    R8, R8
+                OR      R11, R8
+                SYSCALL(puthex, 1)
+                CMP     0, R3
+                RBRA    _HCIO_RLE1, !Z
+                RBRA    _HCIO_OK, 1
+
+; the next pixel -> R12 (bytes 0 and 1, byte 0 high), R1 (byte 2)
+_HCIO_GETP      RSUB    _HCIO_GETB, 1
+                MOVE    R0, R12
+                SWAP    R12, R12
+                RSUB    _HCIO_GETB, 1
+                OR      R0, R12
+                RSUB    _HCIO_GETB, 1
+                MOVE    R0, R1
+                RET
+
+; the next byte -> R0; R2, R7 on, at the window's end into the next (R1 used)
+_HCIO_GETB      MOVE    @R2, R0
+                CMP     0, R7
+                RBRA    _HCIO_GB_HI, !Z
+                AND     0x00FF, R0
+                MOVE    1, R7
+                RET
+_HCIO_GB_HI     SWAP    R0, R0
+                AND     0x00FF, R0
+                XOR     R7, R7
+                ADD     1, R2
+                CMP     0x9000, R2
+                RBRA    _HCIO_GB_RET, !Z
+                MOVE    0x8000, R2
+                MOVE    M2M$RAMROM_4KWIN, R1
+                ADD     1, @R1
+_HCIO_GB_RET    RET
 
 _HCIO_ERR       MOVE    SER_ERR, R8
                 SYSCALL(puts, 1)
@@ -1030,6 +1231,26 @@ _SH4_FAIL       DECRB
                 AND     0xFFFB, SR              ; C = 0
                 RET
 
+; SER_CHAR: a character from the serial port within about 10 ms -> R8.
+; C = 1: OK; C = 0: a timeout. R9..R12 kept.
+SER_CHAR        INCRB
+                MOVE    0xFFFF, R1              ; R1: the timeout
+_SCH_WAIT       MOVE    IO$UART_SRA, R2
+                MOVE    @R2, R2
+                AND     0x0001, R2
+                RBRA    _SCH_GOT, !Z
+                SUB     1, R1
+                RBRA    _SCH_WAIT, !Z
+                DECRB
+                AND     0xFFFB, SR              ; C = 0
+                RET
+_SCH_GOT        MOVE    IO$UART_RHRA, R2
+                MOVE    @R2, R8
+                DECRB
+                OR      0x0004, SR              ; C = 1
+                RET
+
+SER_NTAB        .DW     SER_N0, SER_N1, SER_N2, SER_N3
 SER_HEXDIG      .ASCII_W "0123456789ABCDEF"
 SER_COLON       .ASCII_W ": "
 SER_SPACE       .ASCII_W " "
@@ -1242,6 +1463,13 @@ DAN_PEND        .BLOCK  4
 ; "hdd=")
 HDD_PATH_MAX    .EQU    160
 HDD_PATH        .BLOCK  HDD_PATH_MAX
+; HANDLE_CORE_IO's serial command M: the path to mount
+SER_PATH_MAX    .EQU    99
+SER_PATH        .BLOCK  100
+SER_N0          .BLOCK  100                     ; the mounted names per unit
+SER_N1          .BLOCK  100                     ; (DISK_AUTO_NAME's pointers)
+SER_N2          .BLOCK  100
+SER_N3          .BLOCK  100
 
 ; SD_DIAG's text and the disk line kept around "<SD card info>" (sd_diag.asm):
 ; taken off the heap (HEAP_SIZE)
