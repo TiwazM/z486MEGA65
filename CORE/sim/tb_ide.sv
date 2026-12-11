@@ -37,7 +37,10 @@ module tb_ide #(
     // that slot not ready while its slot bit names it
     parameter int SLOT = 0,
     parameter int CARD0 = 1,
-    parameter int CARD1 = 1
+    parameter int CARD1 = 1,
+    // pc_mgmt's hr_gap_i: the least time from ide.v's request (a command, or the PC's read of a
+    // block's last word) to a read sector's DRQ and interrupt, in 32 clocks (issue 7; 0: none)
+    parameter int GAP = 29
 );
     // a copy may fail (FAULT, or two wrong bits from ECC2): the SD read counts then differ
     localparam bit FLT = FAULT != 0 || ECC2 != 0;
@@ -126,13 +129,29 @@ module tb_ide #(
         .clk_i(clk), .rst_i(!reset_n),
         .mgmt_address_o(mgmt_address), .mgmt_read_o(mgmt_read), .mgmt_write_o(mgmt_write),
         .mgmt_writedata_o(mgmt_writedata), .mgmt_readdata_i(mgmt_readdata),
-        .fdd_request_i(2'b00), .ide_request_i(ide_request), .ide1_request_i(3'b000), .rtc_i(rtc_word), .rtc_sync_i(rtc_sync), .mnt_i(mnt),
+        .fdd_request_i(2'b00), .ide_request_i(ide_request), .hr_gap_i(8'(GAP)), .ide1_request_i(3'b000), .rtc_i(rtc_word), .rtc_sync_i(rtc_sync), .mnt_i(mnt),
         .sd_req_o(sd_req), .sd_req_wr_o(sd_req_wr), .sd_req_unit_o(sd_req_unit),
         .sd_req_lba_o(sd_req_lba), .sd_req_cnt_o(sd_req_cnt), .sd_req_fresh_o(sd_req_fresh), .sd_done_i(sd_done), .sd_err_i(sd_err),
         .buf_addr_o(buf_addr), .buf_we_o(buf_we), .buf_wd_o(buf_wd), .buf_rd_i(buf_rd), .buf_bad_i(buf_bad)
     );
 
     reg [27:0] q_addr = 0;
+
+    // Issue 7: the clocks from ide.v's request (a command, or the PC's read of a block's last
+    // word) to a read sector's DRQ and interrupt (pc_mgmt's status write with DRQ), the least
+    // of them over the run's READ SECTORS (20h, 21h, C4h)
+    reg [7:0] g_cmd = 8'h00;
+    integer g_clk = 0, g_min = 1 << 30, g_n = 0;
+    always @(posedge clk) begin
+        if (io_write && ide_sel && io_address == 16'h1f7) g_cmd <= io_writedata;
+        if (ide_request == 3'b000) g_clk <= 0;
+        else g_clk <= g_clk + 1;
+        if (mgmt_write && mgmt_address == 16'hF005 && mgmt_writedata[11] &&
+            (g_cmd == 8'h20 || g_cmd == 8'h21 || g_cmd == 8'hC4)) begin
+            g_n <= g_n + 1;
+            if (g_clk < g_min) g_min <= g_clk;
+        end
+    end
     reg [15:0] q_wdata = 0;
     reg q_ce = 0, q_we = 0;
     wire [15:0] q_rdata;
@@ -717,6 +736,10 @@ module tb_ide #(
                   $sformatf("ECC ring (G_LUTRAM %0d): %0d words read with a bit put right, %0d with two wrong, %0d reads left out (the word written then)",
                             lr, e1, e2, ec));
         end
+        // issue 7: no read sector's DRQ and interrupt before GAP x 32 clocks from the request
+        check(g_n > 0 && (GAP == 0 || g_min >= GAP * 32),
+              $sformatf("issue 7: %0d read sectors, the least time from the request to one's DRQ and interrupt %0d clocks = %.1f us (GAP %0d: %0d clocks)",
+                        g_n, g_min, g_min * 0.015625, GAP, GAP * 32));
         // The CMOS clock from the RTC word (pc_mgmt at its start). A new RTC time without the
         // framework's toggle is not copied; a PC restart (rtc_sync) copies it.
         begin

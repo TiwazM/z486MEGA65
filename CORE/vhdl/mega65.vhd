@@ -456,6 +456,8 @@ signal main_sdram_clk         : std_logic;
 signal qnice_sdram_ps_target  : std_logic_vector(15 downto 0) := (others => '0');
 signal qnice_l2_on            : std_logic_vector(1 downto 0) := "11";  -- 0: the L2 (guest_l2.sv), 1: z486's L1
 signal main_l2_on             : std_logic_vector(1 downto 0);
+signal qnice_hr_gap           : std_logic_vector(7 downto 0) := x"1D";  -- pc_mgmt's hr_gap_i (C_DEV_PC_CTL 0x0053)
+signal main_hr_gap            : std_logic_vector(7 downto 0);
 signal main_l2_hits           : std_logic_vector(31 downto 0);
 signal main_l2_misses         : std_logic_vector(31 downto 0);
 signal sdram_ps_pos           : std_logic_vector(15 downto 0);  -- clk_i
@@ -1418,6 +1420,7 @@ begin
          mgmt_readdata_i   => main_mgmt_readdata,
          fdd_request_i     => main_fdd_request,
          ide_request_i     => main_ide0_request,
+         hr_gap_i          => main_hr_gap,
          ide1_request_i    => main_ide1_request,
          rtc_i             => main_rtc_i,
          rtc_sync_i        => main_rtc_sync,
@@ -2368,6 +2371,17 @@ begin
          dst_data_o => main_l2_on
       ); -- i_cdc_l2_on
 
+   -- the least time before a read sector's interrupt (pc_mgmt.vhd's hr_gap_i, issue 7)
+   i_cdc_hr_gap : entity work.cdc_stable
+      generic map (
+         G_DATA_SIZE => 8
+      )
+      port map (
+         src_data_i => qnice_hr_gap,
+         dst_clk_i  => main_clk,
+         dst_data_o => main_hr_gap
+      ); -- i_cdc_hr_gap
+
    i_cdc_dbg_snap : entity work.cdc_stable
       generic map (
          G_DATA_SIZE => 256
@@ -2695,6 +2709,10 @@ begin
    --                read: the entries still in its FIFO (16 hold)
    --    0x0052      write: bits 2..0 = the buttons held from outside (left, right, middle),
    --                added to the port's mouse's until written again
+   --    0x0053      bits 7..0 = the least time from the PC's request (a command, or its read
+   --                of a block's last word) to a read sector's DRQ and interrupt, in 32 PC
+   --                clocks (pc_mgmt.vhd's hr_gap_i; default 0x1D = 14.1 us, 0 = none; OS/2
+   --                Warp 4.52 stops with TRAP 0008 below about 9.5 us, issue 7)
    --    0x1000..1FFF read: the log (p_main_dbg), entry n at 0x1000 + n mod 4096
    --    0x2000..2FFF read: the IDE trace (p_main_trace), event n at 0x2000 + 8 * (n mod 512):
    --                its sequence number, milliseconds, then the event (pc_mgmt.vhd) in four
@@ -2737,6 +2755,8 @@ begin
             elsif qnice_dev_addr_i = x"0000052" then
                qnice_min_btn <= qnice_dev_data_i(2 downto 0);
                qnice_min_din <= "00000" & qnice_dev_data_i(2 downto 0) & x"0000";
+            elsif qnice_dev_addr_i = x"0000053" then
+               qnice_hr_gap <= qnice_dev_data_i(7 downto 0);
             end if;
          end if;
          -- one push per write to 0x0050, however long the write holds (high one full clock,
@@ -2761,6 +2781,7 @@ begin
          if qnice_rst_i = '1' then
             qnice_pc_roms_ok(0) <= '0';
             qnice_l2_on         <= "11";
+            qnice_hr_gap        <= x"1D";
          end if;
       end if;
    end process p_qnice_pc_ctl;
@@ -2824,6 +2845,7 @@ begin
       end loop;
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000050", x"00" & "000" & qnice_kin_count);
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000051", x"00" & "000" & qnice_min_count);
+      put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000053", x"00" & qnice_hr_gap);
       put(v_ctl and qnice_dev_addr_i(27 downto 12) = x"0001", "0000" & qnice_dbg_log_q);
       for k in 0 to 5 loop
          put(v_ctl and qnice_dev_addr_i(27 downto 12) = x"0002" and v_word = k,

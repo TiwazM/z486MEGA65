@@ -89,6 +89,19 @@ abandons after 3 of 8 sectors: every block reaches the card once. On the
 board a write is answered in about 50 us on average instead of 6.1 ms, and
 copies compare equal with `fc /b`.
 
+A sector read's DRQ and interrupt come at least 14.1 µs after the PC asked
+for it (its command, or its read of the sector before's last word; issue 7).
+With the sector copy at two clocks a word (November 2026) they came after
+8.5 µs, and OS/2 Warp 4.52's IDE driver (IBM1S506) took the next interrupt
+before it had left the one before, a level deeper each sector of a long READ
+SECTORS, until its interrupt stack ran out: TRAP 0008 at every start. The
+reporter measured a crash at up to 9.2 µs and none from 9.7 µs; 14.1 µs keeps
+a margin. The least time is C_DEV_PC_CTL 0x0053 in units of 32 clocks
+(0x1D at 66 MHz; 0 turns it off); it can be changed while the PC runs, e.g.
+`qmon.py P0100000080530014` for 9.7 µs.
+`tb_ide.sv` checks it (`GAP=n`: `run_disks.sh` passes it on): 15.0 µs at the
+default, 8.8 µs with 0.
+
 `tools/qmon.py disks` shows the sector counts, the time per sector and the SD
 transfers (`disks clear` zeroes them, `disks watch 10` counts sectors per
 second over 10 seconds).
@@ -160,8 +173,13 @@ the framework's HyperRAM receive FIFO, which is clocked by the HyperRAM's
 own strobe on purpose. v041o had also stopped reading the word the engine
 writes on the same clock (`qmon.py disks`: "reads left out", 160 at boot);
 that did not help on the board but stays as a safeguard. v041p on the board
-(2026-12-11): PIOTEST read about 13.8 GB with no copy that did not match,
-no fresh read and no word with a wrong bit.
+(2026-12-11): PIOTEST ran 1,370 passes, about 5.5 GB with each of its four
+ways of reading (REP INSW 3,476 KB/s, an IN loop 3,222, REP INSD 4,150, IN
+compared in registers 4,144; both cards native at 50 MHz), 21.9 GB in all,
+without a wrong byte; `qmon.py disks` over 13.8 GB of it: no copy that did
+not match, no fresh read and no word with a wrong bit. (v041n's PIOTEST had
+two wrong bytes in 340 MB of the IN-in-registers way, at a sector's end,
+past the checksum; none in 5.5 GB of it since.)
 
 An SD card that was used in SPI mode before z486 started stays in SPI mode
 until it loses power: the MEGA65's own start-up reads the back card in SPI

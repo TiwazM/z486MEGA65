@@ -88,6 +88,10 @@ entity pc_mgmt is
       mgmt_readdata_i   : in  std_logic_vector(15 downto 0);
       fdd_request_i     : in  std_logic_vector(1 downto 0);  -- bit 0 read, bit 1 write/format
       ide_request_i     : in  std_logic_vector(2 downto 0);  -- 110 reset, 100 command, 101 block
+      -- the least time from the PC's request (a command, or its read of a block's last word)
+      -- to a read sector's DRQ and interrupt, in 32 clocks (0.485 us at 66 MHz; 0: none);
+      -- default 0x1D = 14.1 us (issue 7, S_HR_CHK)
+      hr_gap_i          : in  std_logic_vector(7 downto 0) := x"1D";
       ide1_request_i    : in  std_logic_vector(2 downto 0);  -- the second channel's (the CD-ROM)
 
       rtc_i             : in  std_logic_vector(64 downto 0); -- the framework's (BCD)
@@ -317,6 +321,7 @@ architecture synthesis of pc_mgmt is
    signal b_ph        : natural range 0 to 7 := 0;
 
    signal idx         : natural range 0 to 1023 := 0;   -- (S_HR_STREAM counts to 514)
+   signal gap_cnt     : unsigned(12 downto 0) := (others => '1');  -- clocks with a request
    signal cnt         : natural range 0 to C_EJECT_WAIT := 0;
 
    -- this side's bus accesses, sector requests and buffer reads (the CD-ROM's go out instead
@@ -538,6 +543,13 @@ begin
          phys_we_o    <= '0';
          tr_we        <= '0';
          done_s       <= done_s(1 downto 0) & sd_done_i;
+         -- the clocks since the PC asked (ide.v's request: set by a command and by the read
+         -- of a block's last word, cleared by the status write), at most 8191
+         if ide_request_i = "000" then
+            gap_cnt <= (others => '0');
+         elsif gap_cnt /= 8191 then
+            gap_cnt <= gap_cnt + 1;
+         end if;
 
          case state is
 
@@ -1289,7 +1301,15 @@ begin
             -- disk_sd's verdict on the copy (two clocks after its last byte): for one that did
             -- not match the ring's checksum the sector comes again, fresh from the card (the
             -- ring's copy of it stays wrong), twice at most; a read pulse at register 0 rewinds
-            -- ide.v's buffer pointer for the new copy (the address stays two clocks after it)
+            -- ide.v's buffer pointer for the new copy (the address stays two clocks after it).
+            -- A good copy's DRQ and interrupt come hr_gap_i after the PC's request at the
+            -- earliest (b_ph 2 waits). With the pipelined copy and the card on its native bus
+            -- they came 8.5 us after the PC had read the sector before's last word (20 us with
+            -- the copy at 5 clocks a word): OS/2 Warp 4.52's IBM1S506 then takes the next
+            -- interrupt before it has left the one before, a level deeper each sector of a
+            -- READ SECTORS, and a long one (116 sectors) used up the kernel's interrupt stack:
+            -- TRAP 0008 at every start. Measured by issue 7's reporter at 66 MHz: up to 9.2 us
+            -- always, from 9.7 us never; 14.1 us keeps a margin and most of the faster copy.
             when S_HR_CHK =>
                pm_address <= C_IDE & x"00";
                case b_ph is
@@ -1301,7 +1321,7 @@ begin
                         pm_req_fresh <= '1';
                         pm_read      <= '1';
                         b_ph         <= 3;
-                     else
+                     elsif gap_cnt(12 downto 5) >= unsigned(hr_gap_i) then
                         h_try <= 0;
                         b_ph  <= 0;
                         state <= S_HR_REGS;

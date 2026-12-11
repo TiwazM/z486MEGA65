@@ -18,6 +18,8 @@
 # two bits (G_ECC_INJ2: those copies fail and come again fresh from the card).
 # SLOT=1 CARD0=0 run_disks.sh tb_ide: the image on the back card, no card in the bottom tray
 # (tb_ide only; CARD1=0 the other way round).
+# GAP=n run_disks.sh tb_ide: pc_mgmt's hr_gap_i, the least time before a read sector's DRQ and
+# interrupt in 32 clocks (default 29 as in mega65.vhd; 0: none, the timing of issue 7).
 # disk_sd's ring FIFO is XPM's (xpm_fifo_async): xelab takes -L xpm and glbl.
 # Output in CORE/sim/build/.
 set -e
@@ -34,6 +36,7 @@ fault=""
 [[ -n "$ECC" ]] && fault="$fault -generic_top ECC=$ECC"
 ecc2=""
 [[ -n "$ECC2" ]] && ecc2="-generic_top ECC2=$ECC2"
+[[ -n "$GAP" ]] && ecc2="$ecc2 -generic_top GAP=$GAP"
 slots=""
 [[ -n "$SLOT" ]] && slots="$slots -generic_top SLOT=$SLOT"
 [[ -n "$CARD0" ]] && slots="$slots -generic_top CARD0=$CARD0"
