@@ -675,6 +675,8 @@ _PCS_VGA1       MOVE    PC_ROM_WIN, R11
                 MOVE    PC_ROM_WIN, R12
                 RSUB    PC_ROM_LOAD, 1
                 RBRA    _PCS_RET, C
+                MOVE    PC_ROM_FILE, R8         ; the W32i's (ET4KW32I.VBI):
+                RSUB    W32_PATCH, 1            ; VESA 116h/117h (bios_patch.asm)
                 MOVE    R7, R8
                 MOVE    ERR_PC_BOOT0, R9
                 MOVE    PC_BOOT0, R10

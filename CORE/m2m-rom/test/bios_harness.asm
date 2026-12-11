@@ -3,8 +3,9 @@
 ;
 ; For every file of T_FILES it sums the words as PC_ROM_LOAD does (two bytes
 ; per word, the first in the low byte; BPT_CLR, BPT_ADD), runs BIOS_PATCH and
-; prints what it wrote (BPT_POKE: P <window> <word> <value>), the sums and its
-; result; bios_test.py compares them with tools/bios_patch.py's.
+; W32_PATCH and prints what they wrote (BPT_POKE: P <window> <word> <value>),
+; the sums and their results (R, W); bios_test.py compares them with
+; tools/bios_patch.py's and tools/w32_bios_patch.py's.
 ; ****************************************************************************
 
 #undef RAM_MONITOR
@@ -121,6 +122,21 @@ T_SUMS          MOVE    0x5A5A, R9              ; (R9, R10 must come back)
                 MOVE    R10, R8
                 RSUB    IO$PUT_W_HEX, 1
                 RSUB    IO$PUT_CRLF, 1
+
+                MOVE    0x5A5A, R9              ; the W32i's BIOS patch
+                MOVE    0xA5A5, R10
+                MOVE    T_FDH, R8
+                RSUB    W32_PATCH, 1
+                MOVE    R8, R3
+                MOVE    T_S_W, R8               ; W <result> <r9> <r10>
+                RSUB    IO$PUTS, 1
+                MOVE    R3, R8
+                RSUB    T_HEXSP, 1
+                MOVE    R9, R8
+                RSUB    T_HEXSP, 1
+                MOVE    R10, R8
+                RSUB    IO$PUT_W_HEX, 1
+                RSUB    IO$PUT_CRLF, 1
                 RBRA    T_FILE, 1
 
 T_END           MOVE    T_S_END, R8
@@ -139,14 +155,17 @@ T_S_CASE        .ASCII_W "CASE "
 T_S_P           .ASCII_W "P "
 T_S_S           .ASCII_W "S "
 T_S_RES         .ASCII_W "R "
+T_S_W           .ASCII_W "W "
 T_S_SP          .ASCII_W " "
 T_S_END         .ASCII_W "END"
 
-T_FILES         .DW     T_F1, T_F2, T_F3, T_F4, 0
+T_FILES         .DW     T_F1, T_F2, T_F3, T_F4, T_F5, T_F6, 0
 T_F1            .ASCII_W "/Z486/BOOT0.ROM"
 T_F2            .ASCII_W "/Z486/OTHER.ROM"
 T_F3            .ASCII_W "/Z486/SHORT.ROM"
 T_F4            .ASCII_W "/Z486/LONG.ROM"
+T_F5            .ASCII_W "/Z486/W32I.ROM"
+T_F6            .ASCII_W "/Z486/W32X.ROM"
 
                 .ORG    0xC000
 T_FDH           .BLOCK  FAT32$FDH_STRUCT_SIZE

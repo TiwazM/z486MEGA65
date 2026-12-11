@@ -1178,7 +1178,7 @@ elif args and args[0] == "w32":
           (cr30, cr30 * 4, cr36, "on" if cr36 & 0x10 else "off", "on" if cr36 & 0x08 else "off",
            "on" if cr36 & 0x20 else "off"))
     print("CR30 window: %s; GENDAC: %s; sprite %s" %
-          ("decodes" if lo & 1 else "below 128 MB, not decoded" if lo & 2 else "off",
+          ("decodes" if lo & 1 else "below 64 MB, not decoded" if lo & 2 else "off",
            depth, "on" if lo & 4 else "off"))
     acl = lo >> 6 & 15
     print("MMU region: %s; ACL: %s%s%s; blocks started (mod 16): %d" %

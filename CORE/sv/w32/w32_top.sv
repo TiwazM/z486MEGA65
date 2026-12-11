@@ -17,7 +17,10 @@
 // card reads 0 there; the VLB answer makes drivers expect the window's full address decode).
 // Everything else reads back as written.
 module w32_top #(
-    parameter bit W32_VLB = 1'b1
+    parameter bit W32_VLB = 1'b1,
+    // the lowest CR30 window base that decodes, 4 MB units: 64 MB, the R6's RAM top, from where
+    // the CPU does not cache (z486_pkg.sv is_device_page with Z486_DEVICE_FROM_64MB)
+    parameter logic [7:0] LIN_MIN = 8'h10
 ) (
     input             clk,
     input             reset,
@@ -50,7 +53,7 @@ module w32_top #(
     output reg [18:0] spr_addr_dw,     // E8h..EAh: the image's start in dwords
     output reg        spr_128,         // EFh bit 2: 128x128
     output reg        spr_en,          // F7h bit 7
-    output reg        lin_low          // CR36 bit 4 set with a base below 128 MB (not decoded)
+    output reg        lin_low          // CR36 bit 4 set with a base below LIN_MIN (not decoded)
 );
 
 localparam [3:0] REV = 4'd3;           // W32i rev B (86Box ET4000W32I_REVB)
@@ -115,12 +118,14 @@ always @(posedge clk) begin
     end
 end
 
-// The CR30 window: only from 128 MB up, above any guest RAM and where the CPU does not cache
-// (z486_pkg.sv is_device_page); 86Box's W32i maps it while CRTC 36h bit 4 is set
+// The CR30 window: only from LIN_MIN up (64 MB), above the guest RAM and where the CPU does not
+// cache (z486_pkg.sv is_device_page); 86Box's W32i maps it while CRTC 36h bit 4 is set. The
+// game player of The 11th Hour (UniVBE built in) puts it at 64 MB (CR30 = 10h), directly above
+// the R6's 64 MB, and draws only there.
 always @(posedge clk) begin
-    lin_ok      <= w32_on && cr36[4] && (cr30 >= 8'h20);
+    lin_ok      <= w32_on && cr36[4] && (cr30 >= LIN_MIN);
     lin_base    <= cr30;
-    lin_low     <= w32_on && cr36[4] && (cr30 < 8'h20);
+    lin_low     <= w32_on && cr36[4] && (cr30 < LIN_MIN);
 end
 
 endmodule

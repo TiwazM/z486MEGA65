@@ -38,7 +38,9 @@ INCLUDE_DIRS = ["../z486", "../z486/x87", "../z486_MiSTer/src"]
 # Z486_ALTERA_ALU: z486's alu_alt.sv (+ and - in the ALU, which Vivado maps to carry chains,
 # as Quartus does on MiSTer and the whole-PC Verilator model uses) in place of alu.sv, whose
 # per-bit slices ripple the carry through LUTs (~5.5 ns from bit 2 to 31 on main_clk's paths)
-DEFINES = [("Z486_XILINX", "1"), ("Z486_ALTERA_ALU", "1")]
+# Z486_DEVICE_FROM_64MB: z486_pkg.sv's device (uncached) pages from 64 MB up (the R6 has 64 MB
+# of RAM; the W32i's linear window can sit right above it)
+DEFINES = [("Z486_XILINX", "1"), ("Z486_ALTERA_ALU", "1"), ("Z486_DEVICE_FROM_64MB", "1")]
 
 # The implementation-only constraints (the over-constraint of main_clk), relative to CORE/
 IMPL_XDC = ('      <File Path="$PPRDIR/CORE-impl.xdc">\n        <FileInfo>\n'

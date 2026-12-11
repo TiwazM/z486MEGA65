@@ -2756,7 +2756,7 @@ begin
    --                accelerator's blocks started (mod 16), 11..10 = the MMU region (0 off, 1
    --                A8000h, 2 B8000h), 9..6 = the ACL status (36h bits 3..0: SSO, XYST, busy,
    --                0), 5..3 = the GENDAC's depth (command bits 7..5), 2 = the sprite on, 1 =
-   --                CRTC 36h bit 4 with a base below 128 MB (not decoded), 0 = the CR30 window
+   --                CRTC 36h bit 4 with a base below 64 MB (not decoded), 0 = the CR30 window
    --                decodes
    --    0x1000..1FFF read: the log (p_main_dbg), entry n at 0x1000 + n mod 4096
    --    0x2000..2FFF read: the IDE trace (p_main_trace), event n at 0x2000 + 8 * (n mod 512):

@@ -1,9 +1,11 @@
 #!/bin/bash
 # z486 for MEGA65: bios_patch.asm (the system BIOS's mouse sync check) in the
 # QNICE emulator: z486_MiSTer's boot0.rom gets tools/bios_patch.py's writes,
-# other files none (bios_test.py).
+# other files none (bios_test.py). With W32ROM set to the W32i's BIOS (86Box's
+# ET4KW32I.VBI, not in the repository) W32_PATCH is checked on it as well
+# (tools/w32_bios_patch.py's writes).
 #
-#   CORE/m2m-rom/test/bios_run.sh
+#   [W32ROM=path/ET4KW32I.VBI] CORE/m2m-rom/test/bios_run.sh
 #
 # Needs cc, python3 and mtools. Everything is built below ./work.
 set -e

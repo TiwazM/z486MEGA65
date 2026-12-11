@@ -86,7 +86,8 @@ if {$resume} {
     cd $build_dir
     synth_design -top z486 -part $part -mode out_of_context \
         -include_dirs [list $cpu_dir [file join $cpu_dir x87]] \
-        -verilog_define Z486_XILINX=1 -generic "ENABLE_X87=$enable_x87" \
+        -verilog_define Z486_XILINX=1 -verilog_define Z486_DEVICE_FROM_64MB=1 \
+        -generic "ENABLE_X87=$enable_x87" \
         -generic "CLOCK_RATE_MHZ=$cpu_mhz"
     write_checkpoint -force $synth_dcp
     report_utilization -file [file join $build_dir utilization_synth.rpt]

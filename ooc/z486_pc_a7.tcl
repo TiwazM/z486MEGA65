@@ -92,7 +92,7 @@ if {$resume} {
     cd $build_dir
     synth_design -top system -part $part -mode out_of_context \
         -include_dirs [list $cpu_dir [file join $cpu_dir x87] [file join $pc_dir src]] \
-        -verilog_define Z486_XILINX=1 \
+        -verilog_define Z486_XILINX=1 -verilog_define Z486_DEVICE_FROM_64MB=1 \
         -generic "SYS_FREQ=[expr {$cpu_mhz * 1000000}]" \
         -generic DCACHE_SET_BITS=7 -generic DCACHE_LINE_WRAP=1'b1 \
         -generic ICACHE_SET_BITS=7 -generic "ENABLE_X87=$enable_x87" \

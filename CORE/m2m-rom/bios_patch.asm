@@ -40,13 +40,30 @@
 ; compares, --dis shows the patched code); test/bios_run.sh runs this in the
 ; QNICE emulator.
 ;
+; W32_PATCH does the same for the ET4000/W32i's BIOS (the menu's
+; "ET4000/W32i": /z486/w32i.rom, 86Box's ET4KW32I.VBI, the AXIS card's, 32 KB at
+; C000:0000, which is not ours to ship): it offers VESA 116h and 117h (1024x768
+; at 32K and 64K colours), which the card's BIOS lists but turns down. Its
+; 4F01h calls a stub for modes with 2048 bytes a line, C000:76EE "or al,1;
+; ret", whose ZF=0 marks them unsupported: it becomes "cmp al,al" (ZF=1). Its
+; hicolor call (INT 10h AX=10F0h, which 4F02h uses for 116h/117h with the Tseng
+; mode 38h) takes only the modes 13h, 2Dh, 2Eh, 2Fh and 30h: at C000:7686 a
+; jump to C000:7C00 (filler, FFh) adds 38h with 2 MB of video memory (memory
+; code 4) and goes on as for 30h, whose code already treats modes above 30h
+; (it doubles the CRTC's horizontal timings; with z486's 60 Hz retiming the PC
+; side then runs at about 30 Hz, the HDMI picture at its own rate). The last
+; byte keeps the sum at 0. tools/w32_bios_patch.py makes W32_S1, W32_S2 and
+; W32_TAB from the file (--check compares, --dis shows the code).
+;
 ; PC_ROM_LOAD calls BPT_CLR, then BPT_ADD with every word it loads; BIOS_PATCH
-; writes through BPT_POKE (the includer's: R8 = 4K window, R9 = the word in
-; it, R10 = the new word). BPT_SUM (2 words) is the includer's RAM.
+; and W32_PATCH write through BPT_POKE (the includer's: R8 = 4K window, R9 =
+; the word in it, R10 = the new word). BPT_SUM (2 words) is the includer's RAM.
 ; ****************************************************************************
 
 BPT_S1          .EQU    0x9D49
 BPT_S2          .EQU    0x3527
+W32_S1          .EQU    0x2BFD
+W32_S2          .EQU    0xF764
 
 ; BPT_CLR: zeroes the sums
 BPT_CLR         INCRB
@@ -66,26 +83,31 @@ BPT_ADD         INCRB
                 RET
 
 ; BIOS_PATCH: R8 = the system BIOS's file handle, the file just loaded.
+; W32_PATCH: R8 = the VGA BIOS's file handle, the file just loaded.
 ; Output: R8 = 1: patched, 0: another file. R9, R10 preserved.
 BIOS_PATCH      INCRB
-                MOVE    R8, R0
-                ADD     FAT32$FDH_SIZE_HI, R0
+                MOVE    BPT_D_BOOT0, R6
+                RBRA    _BPT_APPLY, 1
+W32_PATCH       INCRB
+                MOVE    BPT_D_W32I, R6
+_BPT_APPLY      MOVE    R8, R0                  ; R6: size high, low, the two
+                ADD     FAT32$FDH_SIZE_HI, R0   ; sums, then the table
                 MOVE    R8, R1
                 ADD     FAT32$FDH_SIZE_LO, R1
                 XOR     R8, R8
-                CMP     1, @R0                  ; 64 KB
+                CMP     @R6++, @R0
                 RBRA    _BPT_RET, !Z
-                CMP     0, @R1
+                CMP     @R6++, @R1
                 RBRA    _BPT_RET, !Z
                 MOVE    BPT_SUM, R0
-                CMP     BPT_S1, @R0++
+                CMP     @R6++, @R0++
                 RBRA    _BPT_RET, !Z
-                CMP     BPT_S2, @R0
+                CMP     @R6++, @R0
                 RBRA    _BPT_RET, !Z
 
                 MOVE    R9, R4
                 MOVE    R10, R5
-                MOVE    BPT_TAB, R0
+                MOVE    R6, R0
 _BPT_NEXT       MOVE    @R0++, R8               ; the 4K window (0: the end)
                 CMP     0, R8
                 RBRA    _BPT_DONE, Z
@@ -102,7 +124,8 @@ _BPT_RET        DECRB
 ; (4K window, word in it, new word): F000:5208..5211 (the call, five NOPs),
 ; F000:D800..D81D (the ID string), F000:E000..E015 (the check), F000:E020..E049
 ; (the RAM clear) and F000:E0BC..E0C5 (its call, six NOPs), from
-; tools/bios_patch.py
+; tools/bios_patch.py; before it the file's size (64 KB) and sums
+BPT_D_BOOT0     .DW     1, 0, BPT_S1, BPT_S2
 BPT_TAB         .DW     0x01FA, 0x0904, 0xE8FD
                 .DW     0x01FA, 0x0905, 0x8DF4
                 .DW     0x01FA, 0x0906, 0x9090
@@ -160,4 +183,26 @@ BPT_TAB         .DW     0x01FA, 0x0904, 0xE8FD
                 .DW     0x01FF, 0x0060, 0x9090
                 .DW     0x01FF, 0x0061, 0x9090
                 .DW     0x01FF, 0x0062, 0x9090
+                .DW     0
+
+; (4K window, word in it, new word) for the W32i's BIOS at C000:0000 (window
+; 0x01E0): C000:7686..768B (the jump to 7C00, two NOPs), C000:76EE (cmp al,al),
+; C000:7C00..7C13 (mode 38h) and the sum byte at C000:7FFF, from
+; tools/w32_bios_patch.py; before it the file's size (32 KB) and sums
+BPT_D_W32I      .DW     0, 0x8000, W32_S1, W32_S2
+W32_TAB         .DW     0x01E3, 0x0B43, 0x77E9
+                .DW     0x01E3, 0x0B44, 0x9005
+                .DW     0x01E3, 0x0B45, 0xB190
+                .DW     0x01E3, 0x0B77, 0xC03A
+                .DW     0x01E3, 0x0E00, 0x383C
+                .DW     0x01E3, 0x0E01, 0x0575
+                .DW     0x01E3, 0x0E02, 0x04B1
+                .DW     0x01E3, 0x0E03, 0x88E9
+                .DW     0x01E3, 0x0E04, 0x80FA
+                .DW     0x01E3, 0x0E05, 0x02FD
+                .DW     0x01E3, 0x0E06, 0x0373
+                .DW     0x01E3, 0x0E07, 0xD6E9
+                .DW     0x01E3, 0x0E08, 0xE9FA
+                .DW     0x01E3, 0x0E09, 0xFA77
+                .DW     0x01E3, 0x0FFF, 0x8FFF
                 .DW     0

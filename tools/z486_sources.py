@@ -1067,7 +1067,7 @@ W32_PATCHES = {
         ("    input      [1:0]  ram_size,         // 0/1/2/3 = 16/32/64/128MB",
          "    input      [1:0]  ram_size,         // 0/1/2/3 = 16/32/64/128MB\n"
          "    input             w32_on,           // MEGA65 W32i (z486_sources.py): 2 MB of video memory\n"
-         "    input             w32_lin_ok,       // MEGA65 W32i: CRTC 36h bit 4 with CR30 from 128 MB up\n"
+         "    input             w32_lin_ok,       // MEGA65 W32i: CRTC 36h bit 4 with CR30 from 64 MB up\n"
          "    input      [7:0]  w32_lin_base,     // MEGA65 W32i: CR30, the window's base in 4 MB units"),
         ("wire lfb_rgn = (cpu_addr[31:22] == 10'h03E);",
          "wire lfb_rgn = (cpu_addr[31:22] == 10'h03E) ||   // MEGA65 W32i (z486_sources.py): and CR30's window\n"
