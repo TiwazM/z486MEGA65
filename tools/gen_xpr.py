@@ -30,7 +30,8 @@ CORE_VHDL = ["vhdl/globals.vhd", "vhdl/config.vhd", "vhdl/clk.vhd", "vhdl/ps2_de
              "vhdl/mega65.vhd"]
 CORE_SV = ["sv/guest_l2.sv", "sv/sb_soft.sv", "sv/gus/gf1.v", "sv/gus.sv",
            "sv/ne2000/ne2000_packet_ram.v", "sv/ne2000/ne2000_core.v", "sv/ne2000/ne2000_isa.v",
-           "sv/ne2k_host.sv", "sv/ne2000_z486.sv", "sv/z486_mega65.sv"]
+           "sv/ne2k_host.sv", "sv/ne2000_z486.sv", "sv/w32/w32_top.sv", "sv/w32/w32_sprite.sv",
+           "sv/w32/w32_arb.sv", "sv/w32/w32_acl.sv", "sv/z486_mega65.sv"]
 
 # Verilog include directories, relative to CORE/
 INCLUDE_DIRS = ["../z486", "../z486/x87", "../z486_MiSTer/src"]

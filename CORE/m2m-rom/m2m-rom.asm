@@ -598,7 +598,8 @@ BX_NO_DISK      .ASCII_W "<No Disk>"
 ; mega65.vhd), and the PC stays in reset until PC_DEV_CTL says the ROMs are
 ; in:
 ;
-;   /z486/boot1.rom  the VGA BIOS     at 0xC0000
+;   /z486/boot1.rom  the VGA BIOS     at 0xC0000 (/z486/w32i.rom with the
+;                    menu's "ET4000/W32i": the W32i's BIOS, ET4KW32I.VBI)
 ;   /z486/boot0.rom  the system BIOS  at 0xF0000 (0xE0000 above 64 KB)
 ;
 ; from the SD card of the settings file. The window is cleared first: the PC
@@ -649,7 +650,28 @@ _PCS_CLR2       MOVE    0, @R5++
 _PCS_VGA        MOVE    R8, R7                  ; R7: device handle
                 MOVE    ERR_PC_BOOT1, R9
                 MOVE    PC_BOOT1, R10
-                MOVE    PC_ROM_WIN, R11
+                ; the menu's "ET4000/W32i" (item PC_OSM_W32, loaded from the
+                ; settings by now): bit (item mod 16) of M2M$CFM_DATA's window
+                ; (item / 16)
+                MOVE    PC_OSM_W32, R3          ; R3: the bit
+                MOVE    R3, R4
+                AND     0xFFFD, SR              ; (SHR shifts X in)
+                SHR     4, R4                   ; R4: the window
+                AND     0x000F, R3
+                MOVE    M2M$CFM_ADDR, R5
+                MOVE    R4, @R5
+                MOVE    M2M$CFM_DATA, R5
+                MOVE    @R5, R4
+_PCS_W32B       CMP     0, R3
+                RBRA    _PCS_W32T, Z
+                SHR     1, R4
+                SUB     1, R3
+                RBRA    _PCS_W32B, 1
+_PCS_W32T       AND     1, R4
+                RBRA    _PCS_VGA1, Z
+                MOVE    ERR_PC_W32, R9
+                MOVE    PC_W32ROM, R10
+_PCS_VGA1       MOVE    PC_ROM_WIN, R11
                 MOVE    PC_ROM_WIN, R12
                 RSUB    PC_ROM_LOAD, 1
                 RBRA    _PCS_RET, C
@@ -826,12 +848,15 @@ _PRL_ERR        MOVE    R0, R8
                 RET
 
 PC_BOOT1        .ASCII_W "/z486/boot1.rom"
+PC_W32ROM       .ASCII_W "/z486/w32i.rom"
 PC_BOOT0        .ASCII_W "/z486/boot0.rom"
 
 ERR_PC_NOSD     .ASCII_P "z486 loads its BIOS from /z486 on\n"
                 .ASCII_W "the SD card, but cannot mount one.\n"
 ERR_PC_BOOT1    .ASCII_P "Cannot load the VGA BIOS\n"
                 .ASCII_W "/z486/boot1.rom (at most 128 KB).\n"
+ERR_PC_W32      .ASCII_P "Cannot load the W32i's BIOS\n"
+                .ASCII_W "/z486/w32i.rom (menu ET4000/W32i).\n"
 ERR_PC_BOOT0    .ASCII_P "Cannot load the system BIOS\n"
                 .ASCII_W "/z486/boot0.rom (at most 128 KB).\n"
 
@@ -1331,7 +1356,8 @@ CFG_SIGSET      SYSCALL(enter, 1)
 ; The menu's layout version (config.vhd): change it with every change of the
 ; menu lines. At most 3 characters (CFG_SIGCHECK's buffer).
 CFG_SIG_KEY     .ASCII_W "menu"
-CFG_SIG_VAL     .ASCII_W "27"                   ; 27: the joystick's "Axes" and
+CFG_SIG_VAL     .ASCII_W "28"                   ; 28: "ET4000/W32i" (103 lines);
+                                                ; 27: the joystick's "Axes" and
                                                 ; "Snap to centre" (102 lines);
                                                 ; 26: "Network card" (94 lines);
                                                 ; 25: the joystick's "Timing" (93

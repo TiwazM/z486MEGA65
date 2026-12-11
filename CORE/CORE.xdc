@@ -58,6 +58,13 @@ set_false_path -from [get_cells -hierarchical -filter {IS_SEQUENTIAL && NAME =~ 
 ## Timed as synchronous it needs 0.35 ns (64 vs 90 MHz edges) and failed by 2.3 ns.
 set_false_path -from [get_cells -hierarchical -filter {IS_SEQUENTIAL && NAME =~ CORE/i_z486/scaler_16bpp*}] -to [get_clocks hdmi_clk]
 
+## M2M-UPSTREAM w32-sprite: the W32i sprite's register bundle and its toggle (w32_sprite.sv, main
+## clock) into ascal's output domain. ascal syncs the toggle (o_spr_tsync) and takes the bundle two
+## clocks after it changed; the bundle then stays for a PC frame. Bounded to one hdmi_clk period.
+## The image RAM's writes stay timed (spr_clk = main_clk, like the palette).
+set_max_delay -datapath_only 10.000 -from [get_cells -hierarchical -filter {IS_SEQUENTIAL && NAME =~ CORE/i_z486/w32_sprite/regs_o*}] -to [get_clocks hdmi_clk]
+set_max_delay -datapath_only 10.000 -from [get_cells -hierarchical -filter {IS_SEQUENTIAL && NAME =~ CORE/i_z486/w32_sprite/tog_o*}] -to [get_clocks hdmi_clk]
+
 ## z486_mister.sdc: the reset and boot hand-over registers are asynchronous by design
 set_false_path -from [get_cells -hierarchical -filter {IS_SEQUENTIAL && NAME =~ CORE/i_z486/*cpu_reset_n*}]
 set_false_path -from [get_cells -hierarchical -filter {IS_SEQUENTIAL && NAME =~ CORE/i_z486/*boot_done*}]

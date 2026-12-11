@@ -142,6 +142,14 @@ port (
    fb_pal_a_o              : out std_logic_vector( 7 downto 0);
    fb_pal_dw_o             : out std_logic_vector(23 downto 0);
    fb_pal_wr_o             : out std_logic;
+   -- M2M-UPSTREAM w32-sprite: the ET4000/W32i's hardware cursor over the framebuffer picture
+   -- (z486_mega65.sv's w32_sprite, ascal's spr_*), fb_pal_clk_o's domain: the image RAM's writes
+   -- and the register bundle, stable whenever fb_spr_tog_o changes
+   fb_spr_wr_o             : out std_logic;
+   fb_spr_a_o              : out std_logic_vector( 8 downto 0);
+   fb_spr_dw_o             : out std_logic_vector(63 downto 0);
+   fb_spr_regs_o           : out std_logic_vector(41 downto 0);
+   fb_spr_tog_o            : out std_logic;
    -- M2M-UPSTREAM scaler-16bpp: the scaler keeps the core picture at 16bpp 565 instead of
    -- 24bpp (z486_mega65.sv: pictures wider than 720 pixels, for the HyperRAM's bandwidth).
    -- Core clock domain (= the video clock), slowly changing.
@@ -387,7 +395,8 @@ constant C_MENU_SND_GUS       : natural := 86;  -- Sound: the GUS alone (87: bot
 constant C_MENU_GUSV_FULL     : natural := 91;  -- GUS volume: full (92: -6 dB, the default)
 constant C_MENU_GUSV_12       : natural := 93;  -- GUS volume: -12 dB
 constant C_MENU_NET           : natural := 96;  -- the NE2000 and the Ethernet port (default off)
-constant C_MENU_RESET         : natural := 99;  -- momentary: m2m-rom.asm resets through the CSR
+constant C_MENU_W32           : natural := 97;  -- the VGA is an ET4000/W32i (default off; CORE/sv/w32)
+constant C_MENU_RESET         : natural := 100; -- momentary: m2m-rom.asm resets through the CSR
 
 -- The internal floppy drive as a PC drive writes (fdd_phys.vhd); false: a read-only build
 constant C_FDD_WRITE          : boolean := true;
@@ -501,6 +510,8 @@ signal main_dbg_pic           : std_logic_vector(47 downto 0);   -- the PICs' IR
 signal main_dbg_irq           : std_logic_vector(15 downto 0);   -- the IRQ lines into them
 signal main_dbg_gus           : std_logic_vector(15 downto 0);   -- the GUS's IRQ, DMA state
 signal qnice_dbg_gus          : std_logic_vector(15 downto 0);
+signal main_dbg_w32           : std_logic_vector(31 downto 0);   -- the W32i: CR30, CR36, depth, window
+signal qnice_dbg_w32          : std_logic_vector(31 downto 0);
 signal main_dbg_ps2           : std_logic_vector(15 downto 0);   -- the 8042's state
 signal main_dbg_ps2_fifo      : std_logic_vector(15 downto 0);   -- its FIFOs' bytes
 signal main_dbg_inta_bad      : std_logic_vector(15 downto 0);   -- INTAs acknowledged otherwise
@@ -853,6 +864,13 @@ component z486_mega65 is
       gus_vol            : in    std_logic_vector(1 downto 0);
       ne2k_enable        : in    std_logic;
       ne2k_mac           : in    std_logic_vector(47 downto 0);
+      w32_on             : in    std_logic;
+      dbg_w32            : out   std_logic_vector(31 downto 0);
+      spr_wr             : out   std_logic;
+      spr_a              : out   std_logic_vector(8 downto 0);
+      spr_dw             : out   std_logic_vector(63 downto 0);
+      spr_regs           : out   std_logic_vector(41 downto 0);
+      spr_tog            : out   std_logic;
       eth_clk50          : in    std_logic;
       eth_rst50          : in    std_logic;
       eth_rx_start       : in    std_logic;
@@ -1296,6 +1314,14 @@ begin
          -- the menu's "Network card": the NE2000 at 300h, IRQ 10, on the Ethernet port
          ne2k_enable        => main_osm_control_i(C_MENU_NET),
          ne2k_mac           => eth_mac,
+         -- the menu's "ET4000/W32i": the VGA is a W32i (its BIOS: m2m-rom.asm, at the core's start)
+         w32_on             => main_osm_control_i(C_MENU_W32),
+         dbg_w32            => main_dbg_w32,
+         spr_wr             => fb_spr_wr_o,
+         spr_a              => fb_spr_a_o,
+         spr_dw             => fb_spr_dw_o,
+         spr_regs           => fb_spr_regs_o,
+         spr_tog            => fb_spr_tog_o,
          eth_clk50          => eth_clk50,
          eth_rst50          => eth_rst50,
          eth_rx_start       => eth_rx_start,
@@ -2266,6 +2292,18 @@ begin
          dst_data_o => qnice_dbg_gus
       ); -- i_cdc_dbg_gus
 
+   i_cdc_dbg_w32 : entity work.cdc_stable
+      generic map (
+         G_DATA_SIZE    => 32,
+         G_REGISTER_SRC => true
+      )
+      port map (
+         src_clk_i  => main_clk,
+         src_data_i => main_dbg_w32,
+         dst_clk_i  => qnice_clk_i,
+         dst_data_o => qnice_dbg_w32
+      ); -- i_cdc_dbg_w32
+
    -- M2M-UPSTREAM vga-polarity: a VGA card tells an analog monitor how many lines its mode has by
    -- the sync polarity, from the misc output register (port 3C2h: bit 6 HSYNC, bit 7 VSYNC, 1 =
    -- negative): +/- 350 lines (EGA modes), -/+ 400 (DOS text, 320x200), -/- 480. z486's vga.v
@@ -2713,6 +2751,13 @@ begin
    --                of a block's last word) to a read sector's DRQ and interrupt, in 32 PC
    --                clocks (pc_mgmt.vhd's hr_gap_i; default 0x1D = 14.1 us, 0 = none; OS/2
    --                Warp 4.52 stops with TRAP 0008 below about 9.5 us, issue 7)
+   --    0x0054..55  read: the ET4000/W32i (w32_top.sv, w32_acl.sv): 0x0055 = CRTC 30h (the
+   --                linear window's base, 4 MB units) : CRTC 36h; 0x0054 bits 15..12 = the
+   --                accelerator's blocks started (mod 16), 11..10 = the MMU region (0 off, 1
+   --                A8000h, 2 B8000h), 9..6 = the ACL status (36h bits 3..0: SSO, XYST, busy,
+   --                0), 5..3 = the GENDAC's depth (command bits 7..5), 2 = the sprite on, 1 =
+   --                CRTC 36h bit 4 with a base below 128 MB (not decoded), 0 = the CR30 window
+   --                decodes
    --    0x1000..1FFF read: the log (p_main_dbg), entry n at 0x1000 + n mod 4096
    --    0x2000..2FFF read: the IDE trace (p_main_trace), event n at 0x2000 + 8 * (n mod 512):
    --                its sequence number, milliseconds, then the event (pc_mgmt.vhd) in four
@@ -2846,6 +2891,8 @@ begin
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000050", x"00" & "000" & qnice_kin_count);
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000051", x"00" & "000" & qnice_min_count);
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000053", x"00" & qnice_hr_gap);
+      put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000054", qnice_dbg_w32(15 downto 0));
+      put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000055", qnice_dbg_w32(31 downto 16));
       put(v_ctl and qnice_dev_addr_i(27 downto 12) = x"0001", "0000" & qnice_dbg_log_q);
       for k in 0 to 5 loop
          put(v_ctl and qnice_dev_addr_i(27 downto 12) = x"0002" and v_word = k,

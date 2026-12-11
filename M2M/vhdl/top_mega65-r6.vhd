@@ -324,6 +324,11 @@ architecture synthesis of mega65_r6 is
    signal fb_pal_clk, fb_pal_wr  : std_logic;
    signal fb_pal_a               : std_logic_vector( 7 downto 0);
    signal fb_pal_dw, fb_pal_dr   : std_logic_vector(23 downto 0);
+   -- M2M-UPSTREAM w32-sprite (z486 for MEGA65, 2026-12-11): core -> ascal hardware cursor
+   signal fb_spr_wr, fb_spr_tog  : std_logic;
+   signal fb_spr_a               : std_logic_vector( 8 downto 0);
+   signal fb_spr_dw              : std_logic_vector(63 downto 0);
+   signal fb_spr_regs            : std_logic_vector(41 downto 0);
    signal video_16bpp            : std_logic;              -- M2M-UPSTREAM scaler-16bpp
    signal osm_key_a              : integer range 0 to 79;  -- M2M-UPSTREAM osm-hotkey (AExp 2026-07-10)
    signal osm_key_b              : integer range 0 to 79;  -- M2M-UPSTREAM osm-hotkey (AExp 2026-07-10)
@@ -745,6 +750,11 @@ begin
       fb_pal_dw_i             => fb_pal_dw,
       fb_pal_wr_i             => fb_pal_wr,
       fb_pal_dr_o             => fb_pal_dr,
+      fb_spr_wr_i             => fb_spr_wr,    -- M2M-UPSTREAM w32-sprite
+      fb_spr_a_i              => fb_spr_a,
+      fb_spr_dw_i             => fb_spr_dw,
+      fb_spr_regs_i           => fb_spr_regs,
+      fb_spr_tog_i            => fb_spr_tog,
       video_16bpp_i           => video_16bpp,  -- M2M-UPSTREAM scaler-16bpp
       osm_key_a_i             => osm_key_a,    -- M2M-UPSTREAM osm-hotkey (AExp 2026-07-10)
       osm_key_b_i             => osm_key_b,    -- M2M-UPSTREAM osm-hotkey (AExp 2026-07-10)
@@ -940,6 +950,11 @@ begin
          fb_pal_dw_o             => fb_pal_dw,
          fb_pal_wr_o             => fb_pal_wr,
          fb_pal_dr_i             => fb_pal_dr,
+         fb_spr_wr_o             => fb_spr_wr,    -- M2M-UPSTREAM w32-sprite
+         fb_spr_a_o              => fb_spr_a,
+         fb_spr_dw_o             => fb_spr_dw,
+         fb_spr_regs_o           => fb_spr_regs,
+         fb_spr_tog_o            => fb_spr_tog,
          video_16bpp_o           => video_16bpp,  -- M2M-UPSTREAM scaler-16bpp
          osm_key_a_o             => osm_key_a,  -- M2M-UPSTREAM osm-hotkey (AExp 2026-07-10)
          osm_key_b_o             => osm_key_b,  -- M2M-UPSTREAM osm-hotkey (AExp 2026-07-10)

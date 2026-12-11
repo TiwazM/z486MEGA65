@@ -169,6 +169,13 @@ port (
    fb_pal_dw_i             : in    std_logic_vector(23 downto 0) := (others => '0');  -- R G B
    fb_pal_wr_i             : in    std_logic := '0';
    fb_pal_dr_o             : out   std_logic_vector(23 downto 0);
+   -- M2M-UPSTREAM w32-sprite (z486 for MEGA65, 2026-12-11): a hardware cursor over the
+   -- framebuffer picture (ascal's spr_*, digital_pipeline.vhd), fb_pal_clk_i's domain
+   fb_spr_wr_i             : in    std_logic := '0';
+   fb_spr_a_i              : in    std_logic_vector( 8 downto 0) := (others => '0');
+   fb_spr_dw_i             : in    std_logic_vector(63 downto 0) := (others => '0');
+   fb_spr_regs_i           : in    std_logic_vector(41 downto 0) := (others => '0');
+   fb_spr_tog_i            : in    std_logic := '0';
    -- M2M-UPSTREAM scaler-16bpp (z486 for MEGA65, 2026-11-07): '1' = the scaler keeps the core
    -- picture at 16bpp 565 instead of 24bpp (wide pictures, for the HyperRAM's bandwidth).
    -- Core clock domain, slowly changing; the default keeps every other core unchanged.
@@ -976,7 +983,10 @@ begin
          G_ASCAL_MASK            => ASCAL_MASK,
          -- M2M-UPSTREAM ascal-adaptive (z486 for MEGA65, 2026-11-15): ascal's ADAPTIVE, from the
          -- core's globals.vhd
-         G_ASCAL_ADAPTIVE        => ASCAL_ADAPTIVE
+         G_ASCAL_ADAPTIVE        => ASCAL_ADAPTIVE,
+         -- M2M-UPSTREAM w32-sprite (z486 for MEGA65, 2026-12-11): ascal's hardware cursor, from
+         -- the core's globals.vhd
+         G_ASCAL_SPRITE          => ASCAL_SPRITE
       )
       port map (
          -- Input from Core
@@ -1005,6 +1015,11 @@ begin
          fb_pal_dw_i             => fb_pal_dw_i,
          fb_pal_wr_i             => fb_pal_wr_i,
          fb_pal_dr_o             => fb_pal_dr_o,
+         fb_spr_wr_i             => fb_spr_wr_i,    -- M2M-UPSTREAM w32-sprite
+         fb_spr_a_i              => fb_spr_a_i,
+         fb_spr_dw_i             => fb_spr_dw_i,
+         fb_spr_regs_i           => fb_spr_regs_i,
+         fb_spr_tog_i            => fb_spr_tog_i,
          video_16bpp_i           => video_16bpp_i,  -- M2M-UPSTREAM scaler-16bpp
          audio_clk_i             => audio_clk,
          audio_rst_i             => audio_rst,

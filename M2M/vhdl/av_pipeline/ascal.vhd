@@ -129,7 +129,8 @@ ENTITY ascal IS
     IHRES        : natural RANGE 1 TO 2048 :=2048;
     N_DW         : natural RANGE 64 TO 128 := 128;
     N_AW         : natural RANGE 8 TO 32 := 32;
-    N_BURST      : natural := 256 -- 256 bytes per burst
+    N_BURST      : natural := 256; -- 256 bytes per burst
+    SPRITE       : boolean := false -- M2M-UPSTREAM w32-sprite: the hardware cursor (below)
     );
   PORT (
     ------------------------------------
@@ -190,6 +191,22 @@ ENTITY ascal IS
     pal2_dr  : OUT unsigned(23 DOWNTO 0) :=x"000000";
     pal2_a   : IN unsigned(7 DOWNTO 0)  :="00000000"; -- Colour index
     pal2_wr  : IN std_logic :='0';
+
+    -- M2M-UPSTREAM w32-sprite (z486 for MEGA65, 2026-12-11): with SPRITE, a hardware cursor
+    -- over the framebuffer picture, the ET4000/W32i's sprite: 2 bits a pixel (00 black, 01
+    -- white, 10 the picture, 11 the picture inverted), 64x64 or 128x128, 4 pixels a byte (the
+    -- first in bits 1:0), rows of 16 or 32 bytes. Its image (spr_a: 64-bit word) is written in
+    -- spr_clk's domain; spr_regs (spr_clk's domain, stable whenever spr_tog changes) is taken at
+    -- the top of the output frame: [41] on, [40] 128x128, [39:28] x in framebuffer bytes from
+    -- the line's start, [27:17] y in scan lines, [16:10] the first column shown, [9:3] the first
+    -- row shown, [2:1] framebuffer bytes a pixel (a pixel shows the sprite's pixel at its first
+    -- byte), [0] a framebuffer line is two scan lines.
+    spr_clk  : IN std_logic :='0';
+    spr_wr   : IN std_logic :='0';
+    spr_a    : IN unsigned(8 DOWNTO 0) :=(OTHERS =>'0');
+    spr_dw   : IN unsigned(63 DOWNTO 0) :=(OTHERS =>'0');
+    spr_regs : IN unsigned(41 DOWNTO 0) :=(OTHERS =>'0');
+    spr_tog  : IN std_logic :='0';
     
     ------------------------------------
     -- Low lag PLL tuning
@@ -533,6 +550,24 @@ ARCHITECTURE rtl OF ascal IS
   SIGNAL o_altv : arr_alt(0 TO 2);
   TYPE arr_uint4 IS ARRAY (natural RANGE <>) OF natural RANGE 0 TO 15;
   SIGNAL o_off : arr_uint4(0 TO 2);
+  -- M2M-UPSTREAM w32-sprite: the fetches' source lines (a FIFO like o_primv); the image; the
+  -- registers (o_spr_new as spr_tog changes, o_spr from the top of the frame) with the columns
+  -- and rows shown; the unpacked line's sprite row; the next shifted pixel's place in the
+  -- sprite (framebuffer bytes); and beside o_sh1..o_sh4: the image address, its word, the code
+  SIGNAL o_slv : arr_line(0 TO 2);
+  TYPE arr_uv64 IS ARRAY (natural RANGE <>) OF unsigned(63 DOWNTO 0);
+  SIGNAL spr_mem : arr_uv64(0 TO 511);
+  SIGNAL o_spr_tsync : unsigned(2 DOWNTO 0) :="000";
+  SIGNAL o_spr_new,o_spr : unsigned(41 DOWNTO 0) :=(OTHERS =>'0');
+  SIGNAL o_spr_wid,o_spr_hgt : natural RANGE 0 TO 128;
+  SIGNAL o_srow : unsigned(6 DOWNTO 0);
+  SIGNAL o_svhit : std_logic;
+  SIGNAL o_skx : integer RANGE -32768 TO 32767;
+  SIGNAL o_sp1 : unsigned(13 DOWNTO 0);
+  SIGNAL o_sb2 : unsigned(4 DOWNTO 0);
+  SIGNAL o_sq2 : unsigned(63 DOWNTO 0);
+  SIGNAL o_sph1,o_sph2,o_sph3,o_sph4 : std_logic;
+  SIGNAL o_sc3,o_sc4 : unsigned(1 DOWNTO 0);
   SIGNAL o_bibu : std_logic :='0';
   SIGNAL o_dcptv : arr_uint12(1 TO 12);
   SIGNAL o_dcpt : uint12;
@@ -1938,6 +1973,9 @@ BEGIN
     VARIABLE rqa_v : arr_alt(0 TO 2);
     VARIABLE rqf_v : arr_fload(0 TO 2);
     VARIABLE rqn_v : natural RANGE 0 TO 3;
+    VARIABLE sline_v : unsigned(11 DOWNTO 0);              -- M2M-UPSTREAM w32-sprite
+    VARIABLE srow_v : integer RANGE -8192 TO 8191;
+    VARIABLE scol_v : unsigned(6 DOWNTO 0);
   BEGIN
     IF o_reset_na='0' THEN
       o_acpt<=0;
@@ -2162,6 +2200,7 @@ BEGIN
           END IF;
           
           IF o_vcpt_pre2=o_vmin THEN
+            o_spr<=o_spr_new;            -- M2M-UPSTREAM w32-sprite
             o_vacc     <=o_vacc_ini;
             o_vacc_next<=o_vacc_ini + 2*o_ivsize;
             o_vacpt <=x"001";
@@ -2244,6 +2283,14 @@ BEGIN
           END IF;
           prim_v:=to_std_logic(o_hbcpt=0);
           last_v:=to_std_logic(o_hbcpt=o_hburst-1);
+          -- M2M-UPSTREAM w32-sprite: the fetch's source line (as o_adrs)
+          IF o_rkind=2 THEN
+            sline_v:=x"000";
+          ELSIF o_rkind=1 THEN
+            sline_v:=x"001";
+          ELSE
+            sline_v:=o_rvacpt;
+          END IF;
           bib_v :=o_bibu;
           off_v :=pixoffset(o_adrs + o_fb_base(NB_LA-1 DOWNTO 0),o_fb_format);
           IF o_fb_ena='0' THEN
@@ -2282,6 +2329,36 @@ BEGIN
       END IF;
       
       ------------------------------------------------------
+      -- M2M-UPSTREAM w32-sprite: the pixel o_sh shifts in, at o_skx framebuffer bytes into
+      -- the sprite: inside it, its image address (row, column) for the RAM
+      IF o_sh='1' AND o_skx<16000 THEN
+        o_skx<=o_skx + to_integer(o_spr(2 DOWNTO 1));
+      END IF;
+      scol_v:=to_unsigned((o_skx + to_integer(o_spr(16 DOWNTO 10))) MOD 128,7);
+      o_sph1<=o_sh AND o_svhit AND o_spr(41) AND o_fb_ena AND
+              to_std_logic(SPRITE AND o_skx>=0 AND o_skx<o_spr_wid);
+      IF o_spr(40)='1' THEN
+        o_sp1<=o_srow & scol_v;
+      ELSE
+        o_sp1<="00" & o_srow(5 DOWNTO 0) & scol_v(5 DOWNTO 0);
+      END IF;
+      o_sb2<=o_sp1(4 DOWNTO 0);
+      o_sc3<=resize(shift_right(o_sq2,2*to_integer(o_sb2)),2);
+      o_sc4<=o_sc3;
+      o_sph2<=o_sph1; o_sph3<=o_sph2; o_sph4<=o_sph3;
+      IF o_spr(40)='1' THEN
+        o_spr_wid<=128 - to_integer(o_spr(16 DOWNTO 10));
+        o_spr_hgt<=128 - to_integer(o_spr(9 DOWNTO 3));
+      ELSE
+        o_spr_wid<=64 - to_integer(o_spr(15 DOWNTO 10));
+        o_spr_hgt<=64 - to_integer(o_spr(8 DOWNTO 3));
+      END IF;
+      o_spr_tsync<=o_spr_tsync(1 DOWNTO 0) & spr_tog;
+      IF o_spr_tsync(2)/=o_spr_tsync(1) THEN
+        o_spr_new<=spr_regs;           -- <ASYNC>, stable since spr_tog changed
+      END IF;
+
+      ------------------------------------------------------
       -- Copy from buffered memory to pixel lines
       o_sh<='0';
       CASE o_copy IS
@@ -2307,6 +2384,16 @@ BEGIN
             o_acpt<=0;
             o_first<='1';
             o_last<='0';
+            -- M2M-UPSTREAM w32-sprite: the line's sprite row, and the first pixel shifted
+            -- (o_off before the line's first) at -x - o_off pixels
+            IF o_spr(0)='1' THEN
+              srow_v:=to_integer(o_slv(0))*2 - to_integer(o_spr(27 DOWNTO 17));
+            ELSE
+              srow_v:=to_integer(o_slv(0)) - to_integer(o_spr(27 DOWNTO 17));
+            END IF;
+            o_svhit<=to_std_logic(srow_v>=0 AND srow_v<o_spr_hgt);
+            o_srow<=to_unsigned((srow_v + to_integer(o_spr(9 DOWNTO 3))) MOD 128,7);
+            o_skx<=-(to_integer(o_spr(39 DOWNTO 28)) + o_off(0)*to_integer(o_spr(2 DOWNTO 1)));
           END IF;
           
           IF o_bibv(0)='0' THEN
@@ -2400,6 +2487,15 @@ BEGIN
           hpix_v:=(r=>o_fb_pal_dr(23 DOWNTO 16),g=>o_fb_pal_dr(15 DOWNTO 8),
                    b=>o_fb_pal_dr(7 DOWNTO 0));
         END IF;
+        -- M2M-UPSTREAM w32-sprite: the sprite's pixel over it
+        IF o_sph4='1' THEN
+          CASE o_sc4 IS
+            WHEN "00" => hpix_v:=(r=>x"00",g=>x"00",b=>x"00");
+            WHEN "01" => hpix_v:=(r=>x"FF",g=>x"FF",b=>x"FF");
+            WHEN "11" => hpix_v:=(r=>NOT hpix_v.r,g=>NOT hpix_v.g,b=>NOT hpix_v.b);
+            WHEN OTHERS => NULL;
+          END CASE;
+        END IF;
         o_hpix0<=hpix_v;
         o_hpix1<=o_hpix0;
         o_hpix2<=o_hpix1;
@@ -2441,6 +2537,7 @@ BEGIN
         o_bibv (0 TO 1)<=o_bibv (1 TO 2); -- Double buffer select
         o_off  (0 TO 1)<=o_off  (1 TO 2); -- Start offset
         o_altv (0 TO 1)<=o_altv (1 TO 2); -- Line buffers (M2M-UPSTREAM late-fetch)
+        o_slv  (0 TO 1)<=o_slv  (1 TO 2); -- Source line (M2M-UPSTREAM w32-sprite)
       END IF;
 
       IF lev_inc_v='1' THEN
@@ -2450,6 +2547,7 @@ BEGIN
           o_bibv (0)<=bib_v;
           o_off  (0)<=off_v;
           o_altv (0)<=o_alt;
+          o_slv  (0)<=sline_v;
         ELSIF (o_readlev=1 AND lev_dec_v='0') OR
               (o_readlev=2 AND lev_dec_v='1') THEN
           o_primv(1)<=prim_v;
@@ -2457,12 +2555,14 @@ BEGIN
           o_bibv (1)<=bib_v;
           o_off  (1)<=off_v;
           o_altv (1)<=o_alt;
+          o_slv  (1)<=sline_v;
         END IF;
         o_primv(2)<=prim_v;
         o_lastv(2)<=last_v;
         o_bibv (2)<=bib_v;
         o_off  (2)<=off_v;
         o_altv (2)<=o_alt;
+        o_slv  (2)<=sline_v;
       END IF;
       
       ------------------------------------------------------
@@ -2581,6 +2681,22 @@ BEGIN
     o_fb_pal_dr <= o_fb_pal_dr_x2(47 DOWNTO 24) WHEN pal_idx_lsb = '1' ELSE o_fb_pal_dr_x2(23 DOWNTO 0);
   END GENERATE GenPal1not2;
   
+  -- M2M-UPSTREAM w32-sprite: the sprite's image, 512 x 64 bits (one block RAM)
+  GenSpr:IF SPRITE GENERATE
+    Lutin:PROCESS(spr_clk) IS
+    BEGIN
+      IF rising_edge(spr_clk) THEN
+        IF spr_wr='1' THEN
+          spr_mem(to_integer(spr_a))<=spr_dw;
+        END IF;
+      END IF;
+    END PROCESS;
+    o_sq2 <= spr_mem(to_integer(o_sp1(13 DOWNTO 5))) WHEN rising_edge(o_clk);
+  END GENERATE GenSpr;
+  GenNoSpr:IF NOT SPRITE GENERATE
+    o_sq2 <= (OTHERS =>'0');
+  END GENERATE GenNoSpr;
+
   GenNoPal:IF NOT PALETTE GENERATE
     o_fb_pal_dr<=x"000000";
   END GENERATE GenNoPal;

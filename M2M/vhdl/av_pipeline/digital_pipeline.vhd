@@ -33,7 +33,10 @@ entity digital_pipeline is
       G_ASCAL_MASK           : std_logic_vector(7 downto 0) := x"ff";
       -- M2M-UPSTREAM ascal-adaptive (z486 for MEGA65, 2026-11-15): ascal's ADAPTIVE (a second
       -- polyphase coefficient set blended by brightness); false leaves its logic out
-      G_ASCAL_ADAPTIVE       : boolean := true
+      G_ASCAL_ADAPTIVE       : boolean := true;
+      -- M2M-UPSTREAM w32-sprite (z486 for MEGA65, 2026-12-11): ascal's SPRITE (the hardware
+      -- cursor below); false leaves it out
+      G_ASCAL_SPRITE         : boolean := false
    );
    port (
       -- Input from Core (video and audio)
@@ -65,6 +68,14 @@ entity digital_pipeline is
       fb_pal_dw_i             : in  std_logic_vector(23 downto 0) := (others => '0');  -- R G B
       fb_pal_wr_i             : in  std_logic := '0';
       fb_pal_dr_o             : out std_logic_vector(23 downto 0);
+      -- M2M-UPSTREAM w32-sprite (z486 for MEGA65, 2026-12-11): a hardware cursor over the
+      -- framebuffer picture (ascal's spr_*): the image RAM's writes and the register bundle,
+      -- stable whenever fb_spr_tog_i changes, in fb_pal_clk_i's domain
+      fb_spr_wr_i             : in  std_logic := '0';
+      fb_spr_a_i              : in  std_logic_vector( 8 downto 0) := (others => '0');
+      fb_spr_dw_i             : in  std_logic_vector(63 downto 0) := (others => '0');
+      fb_spr_regs_i           : in  std_logic_vector(41 downto 0) := (others => '0');
+      fb_spr_tog_i            : in  std_logic := '0';
       -- M2M-UPSTREAM scaler-16bpp (z486 for MEGA65, 2026-11-07): '1' = ascal keeps the core
       -- picture at 16bpp 565 (format "00") instead of 24bpp: 2/3 of the HyperRAM traffic.
       -- Needs ascal's 16bpp-eol fix. Core clock domain; ascal samples it asynchronously.
@@ -499,7 +510,8 @@ begin
          IHRES     => 1024,         -- Maximum horizontal input resolution. (Also here no parameter for vertical.)
          N_DW      => C_AVM_DATA_SIZE,
          N_AW      => C_AVM_ADDRESS_SIZE,
-         N_BURST   => 128           -- 128 bytes per burst
+         N_BURST   => 128,          -- 128 bytes per burst
+         SPRITE    => G_ASCAL_SPRITE  -- M2M-UPSTREAM w32-sprite
       )
       port map (
          -- Input video
@@ -557,6 +569,14 @@ begin
          std_logic_vector(pal2_dr) => fb_pal_dr_o,          -- output
          pal2_a            => unsigned(fb_pal_a_i),         -- input
          pal2_wr           => fb_pal_wr_i,                  -- input
+
+         -- M2M-UPSTREAM w32-sprite: the hardware cursor (the palette's clock)
+         spr_clk           => fb_pal_clk_i,                 -- input
+         spr_wr            => fb_spr_wr_i,                  -- input
+         spr_a             => unsigned(fb_spr_a_i),         -- input
+         spr_dw            => unsigned(fb_spr_dw_i),        -- input
+         spr_regs          => unsigned(fb_spr_regs_i),      -- input
+         spr_tog           => fb_spr_tog_i,                 -- input
 
          -- Low lag PLL tuning
          o_lltune          => open,                         -- output

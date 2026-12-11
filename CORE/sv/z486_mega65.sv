@@ -180,6 +180,17 @@ module z486_mega65 #(
     // (eth_clk50); the menu's "Network card" switches it
     input  wire        ne2k_enable,
     input  wire [47:0] ne2k_mac,           // the station address (from the FPGA's DNA)
+
+    // the menu's "ET4000/W32i": the VGA is a Tseng ET4000/W32i (CORE/sv/w32, z486_sources.py)
+    input  wire        w32_on,
+    output wire [31:0] dbg_w32,            // its CR30, CR36, the GENDAC's depth, the sprite and window
+    // its sprite (hardware cursor) for the scaler (w32_sprite.sv; ascal's spr_*, clk_sys): the
+    // image RAM's writes and the register bundle with its toggle
+    output wire        spr_wr,
+    output wire  [8:0] spr_a,
+    output wire [63:0] spr_dw,
+    output wire [41:0] spr_regs,
+    output wire        spr_tog,
     input  wire        eth_clk50,
     input  wire        eth_rst50,
     input  wire        eth_rx_start,
@@ -414,6 +425,27 @@ wire  [4:0] vol_line_r;
 wire  [1:0] vol_spk;
 wire  [4:0] vol_en;
 
+// system.sv's DDR3 port (the boot image, the CPU's framebuffer accesses) and the W32i's sprite
+// registers, for w32_arb / w32_sprite (after the framebuffer descriptor)
+wire        sys_ddram_busy;
+wire  [7:0] sys_ddram_burstcnt;
+wire [28:0] sys_ddram_addr;
+wire        sys_ddram_dout_ready;
+wire        sys_ddram_rd;
+wire [63:0] sys_ddram_din;
+wire  [7:0] sys_ddram_be;
+wire        sys_ddram_we;
+wire [56:0] w32_spr;
+// the W32i's accelerator's DDR3 port (system.sv's w32_acl, phase 3), client 2 of w32_arb
+wire [28:0] acl_ddram_addr;
+wire [63:0] acl_ddram_din;
+wire  [7:0] acl_ddram_be;
+wire        acl_ddram_we;
+wire        acl_ddram_rd;
+wire  [7:0] acl_ddram_burstcnt;
+wire        acl_ddram_busy;
+wire        acl_ddram_dout_ready;
+
 system #(
     .SYS_FREQ(CLK_HZ),
     .DCACHE_SET_BITS(DCACHE_SET_BITS),
@@ -482,15 +514,15 @@ system #(
     .ext_mem1_valid      (guest_mem1_valid),
     .ext_mem1_write      (guest_mem1_write),
 
-    .ddram_busy          (ddram_busy),
-    .ddram_burstcnt      (ddram_burstcnt),
-    .ddram_addr          (ddram_addr),
+    .ddram_busy          (sys_ddram_busy),     // through w32_arb (below)
+    .ddram_burstcnt      (sys_ddram_burstcnt),
+    .ddram_addr          (sys_ddram_addr),
     .ddram_dout          (ddram_dout),
-    .ddram_dout_ready    (ddram_dout_ready),
-    .ddram_rd            (ddram_rd),
-    .ddram_din           (ddram_din),
-    .ddram_be            (ddram_be),
-    .ddram_we            (ddram_we),
+    .ddram_dout_ready    (sys_ddram_dout_ready),
+    .ddram_rd            (sys_ddram_rd),
+    .ddram_din           (sys_ddram_din),
+    .ddram_be            (sys_ddram_be),
+    .ddram_we            (sys_ddram_we),
 
     .sd_clk              (),
     .sd_cmd              (),
@@ -672,6 +704,17 @@ system #(
     .dbg_inta_last       (dbg_inta_last),
     .ne2k_enable         (ne2k_enable),
     .ne2k_mac            (ne2k_mac),
+    .w32_on              (w32_on),
+    .dbg_w32             (dbg_w32),
+    .w32_spr             (w32_spr),
+    .w32a_ddram_addr     (acl_ddram_addr),
+    .w32a_ddram_din      (acl_ddram_din),
+    .w32a_ddram_be       (acl_ddram_be),
+    .w32a_ddram_we       (acl_ddram_we),
+    .w32a_ddram_rd       (acl_ddram_rd),
+    .w32a_ddram_burstcnt (acl_ddram_burstcnt),
+    .w32a_ddram_busy     (acl_ddram_busy),
+    .w32a_ddram_dout_ready (acl_ddram_dout_ready),
     .eth_clk50           (eth_clk50),
     .eth_rst50           (eth_rst50),
     .eth_rx_start        (eth_rx_start),
@@ -763,12 +806,15 @@ wire        fb_24_8   = vga_flags[1:0] == 2'd3;
 wire        fb_24_16  = vga_flags[1:0] == 2'd2 && vga_dac24;
 wire [12:0] fb_24_bytes = fb_24_16 ? {vga_width, 4'b0000} : {1'b0, vga_width, 3'b000};
 wire [25:0] fb_24_div   = fb_24_bytes * 13'd2731;
+// The W32i (the menu's "ET4000/W32i") sets 15/16 bit in its GENDAC with the CRTC counting
+// bytes, two a pixel (86Box et4000w32p_recalctimings: hdisp >>= 1): the width is half
+wire        fb_w32_16 = w32_on && vga_flags[1:0] == 2'd2;
 
 always @(posedge clk_sys) begin
     fb_en          <= ~vga_flags[2] && |vga_flags[1:0];
     fb_base        <= {4'h3, 6'b111110, vga_start_addr, 2'b00};
     fb_width       <= (fb_24_8 || fb_24_16) ? fb_24_div[24:13] :
-                      vga_flags[2] ? {1'b0, vga_width, 2'b00} : {vga_width, 3'b000};
+                      (vga_flags[2] || fb_w32_16) ? {1'b0, vga_width, 2'b00} : {vga_width, 3'b000};
     fb_stride      <= {2'b00, vga_stride, 3'b000};
     fb_height      <= vga_flags[3] ? {2'b0, vga_height[10:1]} : {1'b0, vga_height};
     fb_format[2:0] <= (fb_24_8 || fb_24_16)    ? 3'b101 :
@@ -787,6 +833,92 @@ end
 // ------------------------------------------------------------------------------------------
 
 always @(posedge clk_sys) scaler_16bpp <= (vga_width > 9'd90);
+
+// ------------------------------------------------------------------------------------------
+// The W32i's sprite (the hardware cursor, CORE/sv/w32): once a PC frame w32_sprite reads its
+// image from the framebuffer through the DDR3 port, which it shares with system.sv and the
+// accelerator (w32_arb: system.sv first, then the sprite, then the accelerator), for the scaler, which draws it over the framebuffer picture (ascal's
+// M2M-UPSTREAM w32-sprite). It works on the byte clock: x counts video memory bytes, 2 a pixel at
+// 15/16 bit and 3 at 24 (86Box's adjust_cursor), and the W32i rev B's cursor is 8 bytes to the
+// right at 15/16 bit and 640 wide (86Box's adjust_cursor_x).
+// ------------------------------------------------------------------------------------------
+
+wire        spr_rd;
+wire [28:0] spr_addr;
+wire  [7:0] spr_burstcnt;
+wire        spr_busy;
+wire        spr_dout_ready;
+reg   [1:0] spr_bytes;
+reg         spr_x_adj;
+
+always @(posedge clk_sys) begin
+    spr_bytes <= (fb_format[2:0] == 3'b101) ? 2'd3 : (fb_format[2:0] == 3'b100) ? 2'd2 : 2'd1;
+    spr_x_adj <= (fb_format[2:0] == 3'b100) && (fb_width == 12'd640);
+end
+
+w32_sprite w32_sprite (
+    .clk         (clk_sys),
+    .reset       (core_reset),
+    .w32_on      (w32_on),
+    .vsync       (video_vs),
+    .spr_x       (w32_spr[10:0]),
+    .spr_y       (w32_spr[21:11]),
+    .spr_xoff    (w32_spr[28:22]),
+    .spr_yoff    (w32_spr[35:29]),
+    .spr_addr_dw (w32_spr[54:36]),
+    .spr_128     (w32_spr[55]),
+    .spr_en      (w32_spr[56]),
+    .fb_en       (fb_en),
+    .bpp_bytes   (spr_bytes),
+    .x_adj       (spr_x_adj),
+    .dbl         (vga_flags[3]),
+    .rd          (spr_rd),
+    .addr        (spr_addr),
+    .burstcnt    (spr_burstcnt),
+    .busy        (spr_busy),
+    .dout        (ddram_dout),
+    .dout_ready  (spr_dout_ready),
+    .img_wr      (spr_wr),
+    .img_a       (spr_a),
+    .img_d       (spr_dw),
+    .regs_o      (spr_regs),
+    .tog_o       (spr_tog),
+    .busy_o      ()
+);
+
+w32_arb w32_arb (
+    .clk           (clk_sys),
+    .reset         (core_reset),
+    .c0_addr       (sys_ddram_addr),
+    .c0_din        (sys_ddram_din),
+    .c0_be         (sys_ddram_be),
+    .c0_we         (sys_ddram_we),
+    .c0_rd         (sys_ddram_rd),
+    .c0_burstcnt   (sys_ddram_burstcnt),
+    .c0_busy       (sys_ddram_busy),
+    .c0_dout_ready (sys_ddram_dout_ready),
+    .c1_addr       (spr_addr),
+    .c1_rd         (spr_rd),
+    .c1_burstcnt   (spr_burstcnt),
+    .c1_busy       (spr_busy),
+    .c1_dout_ready (spr_dout_ready),
+    .c2_addr       (acl_ddram_addr),
+    .c2_din        (acl_ddram_din),
+    .c2_be         (acl_ddram_be),
+    .c2_we         (acl_ddram_we),
+    .c2_rd         (acl_ddram_rd),
+    .c2_burstcnt   (acl_ddram_burstcnt),
+    .c2_busy       (acl_ddram_busy),
+    .c2_dout_ready (acl_ddram_dout_ready),
+    .addr          (ddram_addr),
+    .din           (ddram_din),
+    .be            (ddram_be),
+    .we            (ddram_we),
+    .rd            (ddram_rd),
+    .burstcnt      (ddram_burstcnt),
+    .busy          (ddram_busy),
+    .dout_ready    (ddram_dout_ready)
+);
 
 assign fb_pal_a  = vga_pal_a;
 assign fb_pal_d  = {vga_pal_d[17:12], vga_pal_d[17:16],

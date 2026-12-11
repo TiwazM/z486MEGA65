@@ -310,17 +310,21 @@ constant OPTM_S_SAVING     : string := "<Saving>";
 --    96  Network card            C_MENU_NET (default off): the NE2000 at 300h, IRQ 10
 --                                (ne2000_z486.sv) on the Ethernet port (eth_port.vhd); off:
 --                                nothing at 300h, the PHY in reset
---    97  ----
---    98  Help
---    99  Reset the PC            C_MENU_RESET
---    100 ----
---    101 Close Menu
+--    97  ET4000/W32i             C_MENU_W32 (default off): the VGA is a Tseng ET4000/W32i
+--                                (CORE/sv/w32, z486_sources.py) with /z486/w32i.rom as its
+--                                BIOS (m2m-rom.asm, at the core's start); off: the ET4000AX
+--                                with /z486/boot1.rom
+--    98  ----
+--    99  Help
+--    100 Reset the PC            C_MENU_RESET
+--    101 ----
+--    102 Close Menu
 --
 -- The settings file keeps one byte per line: change CFG_SIG_VAL in m2m-rom.asm with every
 -- layout change (and MENU_HEAP_SIZE there when the menu grows).
-constant OPTM_SIZE         : natural := 102;
+constant OPTM_SIZE         : natural := 103;
 constant OPTM_DX           : natural := 24;
-constant OPTM_DY           : natural := 22;   -- the main menu's lines (0-4, 13-16, 24-25, 37, 45, 54, 61, 82, 96-101):
+constant OPTM_DY           : natural := 23;   -- the main menu's lines (0-4, 13-16, 24-25, 37, 45, 54, 61, 82, 96-102):
                                               -- at most 23: the window (+2) must fit the OSM's 25 rows
                                               -- (VGA_DY / FONT_DY; 25 lines wrapped its bottom to the top)
 
@@ -422,6 +426,7 @@ constant OPTM_ITEMS        : string :=
    "\n"                       &
    " Back to main menu\n"     &
    " Network card\n"          &
+   " ET4000/W32i\n"           &
    "\n"                       &
    " Help\n"                  &
    " Reset the PC\n"          &
@@ -448,6 +453,7 @@ constant OPTM_G_JOYT       : integer := 19;
 constant OPTM_G_NET        : integer := 20;
 constant OPTM_G_JOYA       : integer := 21;
 constant OPTM_G_JOYS       : integer := 22;
+constant OPTM_G_W32        : integer := 23;
 
 type OPTM_GTYPE is array (0 to OPTM_SIZE - 1) of integer range 0 to 2**OPTM_GTC- 1;
 
@@ -548,11 +554,12 @@ constant OPTM_GROUPS       : OPTM_GTYPE := ( OPTM_G_TEXT + OPTM_G_HEADLINE,     
                                              OPTM_G_LINE,                              -- 94
                                              OPTM_G_CLOSE + OPTM_G_SUBMENU,            -- 95 Back
                                              OPTM_G_NET + OPTM_G_SINGLESEL,            -- 96 Network card
-                                             OPTM_G_LINE,                              -- 97
-                                             OPTM_G_HELP,                              -- 98 Help
-                                             OPTM_G_RESET + OPTM_G_SINGLESEL,          -- 99 Reset the PC
-                                             OPTM_G_LINE,                              -- 100
-                                             OPTM_G_CLOSE                              -- 101 Close Menu
+                                             OPTM_G_W32 + OPTM_G_SINGLESEL,            -- 97 ET4000/W32i
+                                             OPTM_G_LINE,                              -- 98
+                                             OPTM_G_HELP,                              -- 99 Help
+                                             OPTM_G_RESET + OPTM_G_SINGLESEL,          -- 100 Reset the PC
+                                             OPTM_G_LINE,                              -- 101
+                                             OPTM_G_CLOSE                              -- 102 Close Menu
                                            );
 
 -- Greyed out (M2M-UPSTREAM menu-rows, as Megamiga's config.vhd): an item of group "grp" whose

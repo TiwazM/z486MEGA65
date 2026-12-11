@@ -57,6 +57,17 @@ Rules (Megamiga's):
     `top_mega65-r6.vhd`): the core can ask ascal to keep its picture at 16 bit
     (565) instead of 24; z486 does for pictures wider than 720 pixels, whose
     24-bit write and read exceed the HyperRAM's bandwidth.
+  - `w32-sprite` (`M2M/vhdl/av_pipeline/ascal.vhd`, `digital_pipeline.vhd`,
+    `av_pipeline.vhd`, `framework.vhd`, `top_mega65-r6.vhd`; 2026-12): ascal draws a
+    hardware cursor over the framebuffer picture (generic `SPRITE`, the core's
+    `ASCAL_SPRITE`): the ET4000/W32i's sprite, 2 bits a pixel, 64x64 or 128x128.
+    Its image (one block RAM) and a register bundle come from the core
+    (`CORE/sv/w32/w32_sprite.sv`, which fetches the image from the framebuffer
+    once a PC frame); ascal tracks each unpacked pixel's place in the sprite
+    beside its unpack pipeline (`o_sh`..`o_sh4`, the fetches' source lines in a
+    FIFO beside `o_primv`) and sets the pixel black, white or inverted before
+    the scaling filter. `CORE/sim/run_ascal_spr.sh` checks it against 86Box's
+    rules.
   - `typematic-time` (`M2M/rom/sysdef.asm`, `keyboard.asm`,
     `keyboard_vars.asm`): the cursor keys' repeat in the Shell's menus starts
     after 0.4 s and steps 20 times a second, timed with QNICE's cycle counter.

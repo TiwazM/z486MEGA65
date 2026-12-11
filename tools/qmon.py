@@ -59,6 +59,9 @@
 #                             the mouse on port 1: an Amiga mouse or a 1351 (pc_mouse.vhd), the
 #                             paddle values, and a 1351's axes reversed or swapped (default
 #                             normal, noswap: x on POT X, pin 9)
+#   qmon.py w32               the ET4000/W32i (the menu's "ET4000/W32i", w32_top.sv): CRTC 30h/36h,
+#                             the linear window, the GENDAC's depth, the sprite on, the MMU
+#                             region, the accelerator's status and its blocks (w32_acl.sv)
 #   qmon.py cd                the CD-ROM's disc (its track table, C_DEV_PC_CDTOC, written by
 #                             m2m-rom.asm's cdimage.asm) and its audio (pc_cdrom.vhd): the
 #                             status, the LBA heard, the FIFO's underruns and lowest fill
@@ -1166,6 +1169,22 @@ elif args and args[0] == "intahold":
 elif args and args[0] == "pic":
     pc_dev()
     print(pic_8042())
+elif args and args[0] == "w32":
+    lo, hi = pc_ctl_read(0x0054), pc_ctl_read(0x0055)
+    cr30, cr36 = hi >> 8, hi & 0xFF
+    depth = {0: "8 bit", 1: "15 bit", 2: "24 bit", 3: "16 bit", 4: "15 bit", 5: "15 bit",
+             6: "16 bit", 7: "24 bit"}[lo >> 3 & 7]
+    print("CRTC 30h %02X (window at %d MB), 36h %02X (linear %s, MMU buffers %s, MMIO %s)" %
+          (cr30, cr30 * 4, cr36, "on" if cr36 & 0x10 else "off", "on" if cr36 & 0x08 else "off",
+           "on" if cr36 & 0x20 else "off"))
+    print("CR30 window: %s; GENDAC: %s; sprite %s" %
+          ("decodes" if lo & 1 else "below 128 MB, not decoded" if lo & 2 else "off",
+           depth, "on" if lo & 4 else "off"))
+    acl = lo >> 6 & 15
+    print("MMU region: %s; ACL: %s%s%s; blocks started (mod 16): %d" %
+          ({0: "off", 1: "A8000h", 2: "B8000h"}.get(lo >> 10 & 3, "?"),
+           "busy" if acl & 2 else "idle", ", XY block open" if acl & 4 else "",
+           ", SSO" if acl & 8 else "", lo >> 12 & 15))
 elif args and args[0] == "cd":
     cd()
 elif args and args[0] == "ide":

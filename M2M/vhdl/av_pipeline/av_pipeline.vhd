@@ -36,7 +36,9 @@ entity av_pipeline is
       -- M2M-UPSTREAM ascal-mask (z486 for MEGA65, 2026-10-31): see digital_pipeline.vhd
       G_ASCAL_MASK            : std_logic_vector(7 downto 0) := x"ff";
       -- M2M-UPSTREAM ascal-adaptive (z486 for MEGA65, 2026-11-15): see digital_pipeline.vhd
-      G_ASCAL_ADAPTIVE        : boolean := true
+      G_ASCAL_ADAPTIVE        : boolean := true;
+      -- M2M-UPSTREAM w32-sprite (z486 for MEGA65, 2026-12-11): see digital_pipeline.vhd
+      G_ASCAL_SPRITE          : boolean := false
    );
    port (
       -- From CORE
@@ -71,6 +73,12 @@ entity av_pipeline is
       fb_pal_dw_i             : in  std_logic_vector(23 downto 0) := (others => '0');  -- R G B
       fb_pal_wr_i             : in  std_logic := '0';
       fb_pal_dr_o             : out std_logic_vector(23 downto 0);
+      -- M2M-UPSTREAM w32-sprite (z486 for MEGA65, 2026-12-11): see digital_pipeline.vhd
+      fb_spr_wr_i             : in  std_logic := '0';
+      fb_spr_a_i              : in  std_logic_vector( 8 downto 0) := (others => '0');
+      fb_spr_dw_i             : in  std_logic_vector(63 downto 0) := (others => '0');
+      fb_spr_regs_i           : in  std_logic_vector(41 downto 0) := (others => '0');
+      fb_spr_tog_i            : in  std_logic := '0';
       video_16bpp_i           : in  std_logic := '0';  -- M2M-UPSTREAM scaler-16bpp
       audio_clk_i             : in  std_logic; -- 12.288 MHz
       audio_rst_i             : in  std_logic;
@@ -850,7 +858,8 @@ begin
          G_FONT_DX           => G_FONT_DX,
          G_FONT_DY           => G_FONT_DY,
          G_ASCAL_MASK        => G_ASCAL_MASK,        -- M2M-UPSTREAM ascal-mask
-         G_ASCAL_ADAPTIVE    => G_ASCAL_ADAPTIVE     -- M2M-UPSTREAM ascal-adaptive
+         G_ASCAL_ADAPTIVE    => G_ASCAL_ADAPTIVE,    -- M2M-UPSTREAM ascal-adaptive
+         G_ASCAL_SPRITE      => G_ASCAL_SPRITE       -- M2M-UPSTREAM w32-sprite
       )
       port map (
          -- Input from Core (video and audio)
@@ -880,6 +889,11 @@ begin
          fb_pal_dw_i             => fb_pal_dw_i,
          fb_pal_wr_i             => fb_pal_wr_i,
          fb_pal_dr_o             => fb_pal_dr_o,
+         fb_spr_wr_i             => fb_spr_wr_i,    -- M2M-UPSTREAM w32-sprite
+         fb_spr_a_i              => fb_spr_a_i,
+         fb_spr_dw_i             => fb_spr_dw_i,
+         fb_spr_regs_i           => fb_spr_regs_i,
+         fb_spr_tog_i            => fb_spr_tog_i,
          video_16bpp_i           => video_16bpp_i,  -- M2M-UPSTREAM scaler-16bpp
          video_hdmax_o            => video_hdmax,
          video_vdmax_o            => video_vdmax,

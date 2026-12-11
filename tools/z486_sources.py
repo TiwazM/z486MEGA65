@@ -845,6 +845,375 @@ PATCHES = {
     ],
 }
 
+# The Tseng ET4000/W32i (rev B) beside vga.v's ET4000AX (CORE/sv/w32/, plan 2026-12-11), phase
+# 1: the W32's IMA port 21xAh/21xBh (w32_top.sv), CRTC 30h (the linear window's base), CRTC 37h
+# reading 2 MB, sequencer 7 bit 2, 3CBh read back whole, the ICS5301 GENDAC of 86Box's
+# ET4KW32I.VBI card, the CR30 linear window in main_memory.sv and 2 MB of video memory. w32_on
+# (the menu) switches all of it; off, everything is the ET4000AX as before. Behaviour after
+# 86Box (vid_et4000w32.c, ramdac/vid_ramdac_sdac.c; GPL-2.0-or-later), reimplemented.
+W32_PATCHES = {
+    "z486_MiSTer/src/soc/vga.v": [
+        ("\toutput              vga_dblscan        // MEGA65: the CRTC repeats each row (z486_sources.py)\n);",
+         "\toutput              vga_dblscan,       // MEGA65: the CRTC repeats each row (z486_sources.py)\n\n"
+         "\t// MEGA65: the ET4000/W32i (z486_sources.py, CORE/sv/w32)\n"
+         "\tinput               w32_on,            // the W32i personality (menu)\n"
+         "\toutput      [7:0]   w32_cr30,          // CRTC 30h: the linear window's base, 4 MB units\n"
+         "\toutput      [7:0]   w32_cr36,          // CRTC 36h: video system configuration\n"
+         "\toutput      [2:0]   w32_dac_mode,      // the GENDAC's command bits 7:5\n"
+         "\toutput      [1:0]   w32_gdc5_shift,    // GDC 5 bits 6:5\n"
+         "\toutput      [1:0]   w32_gdc6_map       // GDC 6 bits 3:2 (the memory map)\n"
+         ");"),
+        # The GENDAC's RS2 (CRTC 31h bit 6) takes 3C6h-3C9h from the VGA DAC to its own registers:
+        # those accesses leave io_c_read/io_c_write. A registered copy, CRTC 31h comes later.
+        ("wire io_c_read  = io_read  & io_c_cs;\nwire io_c_write = io_write & io_c_cs;",
+         "// MEGA65 W32i (z486_sources.py): with the GENDAC's RS2 (CRTC 31h bit 6, a registered copy;\n"
+         "// CRTC 31h is declared below) 3C6h-3C9h address its own registers, not the VGA DAC\n"
+         "reg  gd_rs2_r;\n"
+         "wire gd_sel     = gd_rs2_r && (io_address == 4'h6 || io_address == 4'h7 ||\n"
+         "                               io_address == 4'h8 || io_address == 4'h9);\n"
+         "wire io_c_read  = io_read  & io_c_cs & ~gd_sel;\n"
+         "wire io_c_write = io_write & io_c_cs & ~gd_sel;\n"
+         "wire gd_c_read  = io_read  & io_c_cs &  gd_sel;\n"
+         "wire gd_c_write = io_write & io_c_cs &  gd_sel;"),
+        ("wire io_c_read_valid = io_c_read && ~io_c_read_last;",
+         "wire io_c_read_valid = io_c_read && ~io_c_read_last;\n\n"
+         "reg gd_c_read_last;   // MEGA65 W32i (z486_sources.py)\n"
+         "always @(posedge clk_sys) if(~rst_n) gd_c_read_last <= 1'b0; else if(gd_c_read_last) gd_c_read_last <= 1'b0; else gd_c_read_last <= gd_c_read;\n"
+         "wire gd_c_read_valid = gd_c_read && ~gd_c_read_last;"),
+        # sequencer 7 bit 2 reads 1 on the W32i (86Box et4000w32p_in)
+        ("7: host_io_read_seq = seq_reg7;",
+         "7: host_io_read_seq = seq_reg7 | {5'd0, w32_on, 2'd0};   // MEGA65 W32i: bit 2 reads 1"),
+        ("reg [7:0] crtc_reg31, crtc_reg32, crtc_reg33, crtc_reg34, crtc_reg35, crtc_reg36, crtc_reg37, crtc_reg3f;",
+         "reg [7:0] crtc_reg31, crtc_reg32, crtc_reg33, crtc_reg34, crtc_reg35, crtc_reg36, crtc_reg37, crtc_reg3f;\n\n"
+         "// MEGA65 W32i (z486_sources.py): CRTC 30h, the linear window's base in 4 MB units\n"
+         "reg [7:0] crtc_reg30;\n"
+         "always @(posedge clk_sys) if(~rst_n) crtc_reg30 <= 0; else if(crtc_io_write && crtc_io_index == 6'h30) crtc_reg30 <= io_writedata;\n"
+         "always @(posedge clk_sys) gd_rs2_r <= rst_n && w32_on && crtc_reg31[6];\n"
+         "assign w32_cr30 = crtc_reg30;\n"
+         "assign w32_cr36 = crtc_reg36;"),
+        ("6'h31: host_io_read_crtc = crtc_reg31;",
+         "6'h30: host_io_read_crtc = w32_on ? crtc_reg30 : 8'h00;   // MEGA65 W32i\n"
+         "\t\t6'h31: host_io_read_crtc = crtc_reg31;"),
+        # the W32i card reads 2 MB in CRTC 37h whatever was written: bits 0 and 3 read 0 (86Box's
+        # AXIS card; the BIOS writes 0Fh at power-on and sizes the memory from the read)
+        ("6'h37: host_io_read_crtc = crtc_reg37;",
+         "6'h37: host_io_read_crtc = w32_on ? (crtc_reg37 & 8'hF6) : crtc_reg37;   // MEGA65 W32i: 2 MB"),
+        ("else if(io_c_write && io_address == 'hB) {seg_rd[5:4], seg_wr[5:4]} <= {io_writedata[5:4],io_writedata[1:0]};\nend",
+         "else if(io_c_write && io_address == 'hB) {seg_rd[5:4], seg_wr[5:4]} <= {io_writedata[5:4],io_writedata[1:0]};\nend\n\n"
+         "reg [7:0] seg_3cb;   // MEGA65 W32i (z486_sources.py): 3CBh reads back whole on the W32i\n"
+         "always @(posedge clk_sys) if(~rst_n) seg_3cb <= 8'd0; else if(io_c_write && io_address == 'hB) seg_3cb <= io_writedata[7:0];"),
+        ("(io_c_read_valid && io_address == 4'hB)                      ? { 2'b00, seg_rd[5:4], 2'b00, seg_wr[5:4] } :",
+         "(io_c_read_valid && io_address == 4'hB)                      ? (w32_on ? seg_3cb : { 2'b00, seg_rd[5:4], 2'b00, seg_wr[5:4] }) :"),
+        # The ICS5301 GENDAC (86Box vid_ramdac_sdac.c, the ET4KW32I.VBI card's DAC). Without RS2:
+        # the first read of 3C6h is the pel mask, the next three read 00h, the fifth access is the
+        # command register; an access to 3C7h-3C9h (or any RS2 access) starts over; a write to
+        # 3C6h before the fifth goes to the pel mask. With RS2: 3C8h/3C7h the write/read index,
+        # 3C9h the indexed 16-bit register (low byte first, the index counts up after the high
+        # byte; 2-7, 0Ah and 0Eh writable, 0 and 1 the PLL's fixed 6128h/623Dh, the rest read 0),
+        # 3C6h the command register. Its bits 7:5 give the depth: 0 8 bit, 1/4/5 15, 3/6 16,
+        # 2/7 24.
+        ("always @(posedge clk_sys) if(~rst_n) dac_mask <= 8'hFF; else if(hdac_mask_wr) dac_mask <= io_writedata[7:0];",
+         "// MEGA65 W32i (z486_sources.py): the ICS5301 GENDAC\n"
+         "reg  [2:0]  gd_cnt;                    // reads of 3C6h in a row\n"
+         "reg  [7:0]  gd_cmd;                    // the command register\n"
+         "reg  [7:0]  gd_windex, gd_rindex;\n"
+         "reg         gd_ff;                     // the high byte is next\n"
+         "reg  [15:0] gd_reg [0:15];\n"
+         "wire        gd_rd6     = io_c_read_valid && io_address == 4'h6;\n"
+         "wire        gd_wr6     = io_c_write && io_address == 4'h6;\n"
+         "wire        gd_other   = (io_c_read_valid || io_c_write) &&\n"
+         "                         (io_address == 4'h7 || io_address == 4'h8 || io_address == 4'h9);\n"
+         "wire        gd_mask_wr = gd_wr6 && gd_cnt != 3'd4;\n"
+         "wire [7:0]  gd_read6   = (gd_cnt == 3'd0) ? dac_mask : (gd_cnt == 3'd4) ? gd_cmd : 8'h00;\n"
+         "wire [15:0] gd_rreg    = (gd_rindex[7:4] == 4'd0) ? gd_reg[gd_rindex[3:0]] : 16'h0000;\n"
+         "wire        gd_wable   = (gd_windex[7:4] == 4'd0) &&\n"
+         "                         ((gd_windex[3:0] >= 4'd2 && gd_windex[3:0] <= 4'd7) ||\n"
+         "                          gd_windex[3:0] == 4'hA || gd_windex[3:0] == 4'hE);\n"
+         "reg  [7:0]  gd_rdata;\n"
+         "always @(*) begin\n"
+         "\tcase(io_address)\n"
+         "\t\t4'h6:    gd_rdata = gd_cmd;\n"
+         "\t\t4'h7:    gd_rdata = gd_rindex;\n"
+         "\t\t4'h8:    gd_rdata = gd_windex;\n"
+         "\t\tdefault: gd_rdata = gd_ff ? gd_rreg[15:8] : gd_rreg[7:0];\n"
+         "\tendcase\n"
+         "end\n"
+         "integer gd_i;\n"
+         "always @(posedge clk_sys) begin\n"
+         "\tif(~rst_n) begin\n"
+         "\t\tgd_cnt <= 3'd0; gd_cmd <= 8'd0; gd_windex <= 8'd0; gd_rindex <= 8'd0; gd_ff <= 1'b0;\n"
+         "\t\tfor(gd_i = 0; gd_i < 16; gd_i = gd_i + 1) gd_reg[gd_i] <= 16'h0000;\n"
+         "\t\tgd_reg[0] <= 16'h6128;\n"
+         "\t\tgd_reg[1] <= 16'h623D;\n"
+         "\tend\n"
+         "\telse begin\n"
+         "\t\tif(gd_other || gd_c_write || gd_c_read_valid)  gd_cnt <= 3'd0;\n"
+         "\t\telse if(gd_rd6)                           gd_cnt <= (gd_cnt == 3'd4) ? 3'd0 : gd_cnt + 3'd1;\n"
+         "\t\telse if(gd_wr6 && gd_cnt == 3'd4)        begin gd_cmd <= io_writedata[7:0]; gd_cnt <= 3'd0; end\n"
+         "\t\tif(gd_c_write) begin\n"
+         "\t\t\tcase(io_address)\n"
+         "\t\t\t\t4'h6: gd_cmd <= io_writedata[7:0];\n"
+         "\t\t\t\t4'h7: begin gd_rindex <= io_writedata[7:0]; gd_ff <= 1'b0; end\n"
+         "\t\t\t\t4'h8: begin gd_windex <= io_writedata[7:0]; gd_ff <= 1'b0; end\n"
+         "\t\t\t\tdefault: begin\n"
+         "\t\t\t\t\tif(gd_wable && ~gd_ff) gd_reg[gd_windex[3:0]][7:0]  <= io_writedata[7:0];\n"
+         "\t\t\t\t\tif(gd_wable &&  gd_ff) gd_reg[gd_windex[3:0]][15:8] <= io_writedata[7:0];\n"
+         "\t\t\t\t\tgd_ff <= ~gd_ff;\n"
+         "\t\t\t\t\tif(gd_ff) gd_windex <= gd_windex + 8'd1;\n"
+         "\t\t\t\tend\n"
+         "\t\t\tendcase\n"
+         "\t\tend\n"
+         "\t\tif(gd_c_read_valid && io_address == 4'h9) begin\n"
+         "\t\t\tgd_ff <= ~gd_ff;\n"
+         "\t\t\tif(gd_ff) gd_rindex <= gd_rindex + 8'd1;\n"
+         "\t\tend\n"
+         "\tend\n"
+         "end\n"
+         "assign w32_dac_mode   = gd_cmd[7:5];\n"
+         "assign w32_gdc5_shift = graph_shift_mode;\n"
+         "assign w32_gdc6_map   = graph_system_memory;\n"
+         "\n"
+         "always @(posedge clk_sys) if(~rst_n) dac_mask <= 8'hFF; else if(w32_on ? gd_mask_wr : hdac_mask_wr) dac_mask <= io_writedata[7:0];"),
+        ("? hdac_read : //pel mask; MEGA65: the HiColor DAC's registers",
+         "? (w32_on ? gd_read6 : hdac_read) : //pel mask; MEGA65: the HiColor DAC's registers, the W32i's GENDAC"),
+        ("assign vga_565 = hdac_cr[3] ? (hdac_reg[3] == 8'h03) : (hdac_cr[7:5] == 3'b110);",
+         "assign vga_565 = w32_on ? (gd_cmd[7:5] == 3'b011 || gd_cmd[7:5] == 3'b110) :   // MEGA65 W32i: GENDAC 16 bit\n"
+         "                 hdac_cr[3] ? (hdac_reg[3] == 8'h03) : (hdac_cr[7:5] == 3'b110);"),
+        ("assign vga_dac24 = hdac_cr[3] && (hdac_reg[3] == 8'h09);",
+         "assign vga_dac24 = w32_on ? (gd_cmd[7:5] == 3'b010 || gd_cmd[7:5] == 3'b111) :   // MEGA65 W32i: GENDAC 24 bit\n"
+         "                   (hdac_cr[3] && (hdac_reg[3] == 8'h09));"),
+        # The W32i BIOS sets its 15/16/24-bit modes in the GENDAC alone (attribute 16h stays 80h
+        # in every packed mode, VBEPROBE in the system simulation, 2026-12-11): the depth for
+        # the framebuffer comes from the GENDAC's command register (86Box: svga->bpp from
+        # sdac_control_write); the wrapper (z486_mega65.sv) halves the width for 15/16 bit
+        # (the CRTC counts bytes) and divides it by 3 for 24 bit (fb_24_8)
+        ("\t                    ~attrib_reg16[7] ?                 2'b00 :  // NOT Bypass internal palette (disables fb_en)\n",
+         "\t                    ~attrib_reg16[7] ?                 2'b00 :  // NOT Bypass internal palette (disables fb_en)\n"
+         "\t                    w32_on ? ((gd_cmd[7:5] == 3'b000) ? 2'b01 :                         // MEGA65 W32i: the\n"
+         "\t                              (gd_cmd[7:5] == 3'b010 || gd_cmd[7:5] == 3'b111) ? 2'b11 : // GENDAC's depth\n"
+         "\t                                                                                2'b10) :\n"),
+        ("\tio_readdata <= host_io_read_wire;",
+         "\tio_readdata <= host_io_read_wire;\n"
+         "\tif(gd_c_read_valid) io_readdata <= gd_rdata;   // MEGA65 W32i: the GENDAC's registers"),
+    ],
+    "z486_MiSTer/src/system.sv": [
+        ("    input      [47:0] ne2k_mac,         // MEGA65: its station address (eth_port.vhd)",
+         "    input      [47:0] ne2k_mac,         // MEGA65: its station address (eth_port.vhd)\n"
+         "    input             w32_on,           // MEGA65: the ET4000/W32i personality (CORE/sv/w32)\n"
+         "    output     [31:0] dbg_w32,          // MEGA65: CR30, CR36, the GENDAC's depth, the sprite and window\n"
+         "    output     [56:0] w32_spr,          // MEGA65: the W32i's sprite registers (CORE/sv/w32/w32_sprite.sv)"),
+        ("main_memory #(.ENABLE_SHARED_MAILBOX(ENABLE_SHARED_MAILBOX)) main_memory (",
+         "// MEGA65: the ET4000/W32i (CORE/sv/w32/w32_top.sv; z486_sources.py), declared before main_memory\n"
+         "wire  [7:0] w32_cr30, w32_cr36;\n"
+         "wire  [2:0] w32_dac_mode;\n"
+         "wire  [1:0] w32_gdc5_shift, w32_gdc6_map;\n"
+         "wire        w32_lin_ok, w32_lin_low, w32_spr_en;\n"
+         "wire  [7:0] w32_lin_base;\n"
+         "assign w32_spr[56] = w32_spr_en;\n"
+         "assign dbg_w32 = {w32_cr30, w32_cr36, 10'd0, w32_dac_mode, w32_spr_en, w32_lin_low, w32_lin_ok};\n\n"
+         "main_memory #(.ENABLE_SHARED_MAILBOX(ENABLE_SHARED_MAILBOX)) main_memory ("),
+        ("    .ram_size          (ram_size),\n",
+         "    .ram_size          (ram_size),\n"
+         "    .w32_on            (w32_on),            // MEGA65 W32i (z486_sources.py)\n"
+         "    .w32_lin_ok        (w32_lin_ok),\n"
+         "    .w32_lin_base      (w32_lin_base),\n"),
+        ("wire [7:0] iobus_readdata8 =",
+         "// MEGA65: the ET4000/W32i's IMA port 21xAh/21xBh (CORE/sv/w32/w32_top.sv; z486_sources.py)\n"
+         "reg         w32_cs;\n"
+         "wire  [7:0] w32_readdata;\n"
+         "w32_top w32 (\n"
+         "    .clk               (clk_sys),\n"
+         "    .reset             (rst[15]),\n"
+         "    .w32_on            (w32_on),\n"
+         "    .io_cs             (w32_cs),\n"
+         "    .io_address        (iobus_address),\n"
+         "    .io_read           (iobus_read),\n"
+         "    .io_write          (iobus_write),\n"
+         "    .io_writedata      (iobus_writedata_byte),\n"
+         "    .io_readdata       (w32_readdata),\n"
+         "    .cr30              (w32_cr30),\n"
+         "    .cr36              (w32_cr36),\n"
+         "    .dac_mode          (w32_dac_mode),\n"
+         "    .gdc5_shift        (w32_gdc5_shift),\n"
+         "    .lin_ok            (w32_lin_ok),\n"
+         "    .lin_base          (w32_lin_base),\n"
+         "    .spr_x             (w32_spr[10:0]),\n"
+         "    .spr_y             (w32_spr[21:11]),\n"
+         "    .spr_xoff          (w32_spr[28:22]),\n"
+         "    .spr_yoff          (w32_spr[35:29]),\n"
+         "    .spr_addr_dw       (w32_spr[54:36]),\n"
+         "    .spr_128           (w32_spr[55]),\n"
+         "    .spr_en            (w32_spr_en),\n"
+         "    .lin_low           (w32_lin_low)\n"
+         ");\n\n"
+         "wire [7:0] iobus_readdata8 ="),
+        ("\t( ne2k_cs                                ) ? ne2k_readdata     :  // MEGA65\n",
+         "\t( ne2k_cs                                ) ? ne2k_readdata     :  // MEGA65\n"
+         "\t( w32_cs                                 ) ? w32_readdata      :  // MEGA65: the W32i's IMA port\n"),
+        ("\t\tne2k_cs       <= ne2k_enable && ({iobus_address_next[15:5], 5'd0} == 16'h0300);  // MEGA65",
+         "\t\tne2k_cs       <= ne2k_enable && ({iobus_address_next[15:5], 5'd0} == 16'h0300);  // MEGA65\n"
+         "\t\tw32_cs        <= w32_on && (iobus_address_next[15:8] == 8'h21) && !iobus_address_next[7] &&\n"
+         "\t\t                 (iobus_address_next[3:1] == 3'b101);  // MEGA65: the W32i's 21xAh/21xBh"),
+        ("\t.vga_dblscan       (video_dblscan),   // MEGA65 (z486_sources.py)",
+         "\t.vga_dblscan       (video_dblscan),   // MEGA65 (z486_sources.py)\n"
+         "\t.w32_on            (w32_on),          // MEGA65 W32i (z486_sources.py)\n"
+         "\t.w32_cr30          (w32_cr30),\n"
+         "\t.w32_cr36          (w32_cr36),\n"
+         "\t.w32_dac_mode      (w32_dac_mode),\n"
+         "\t.w32_gdc5_shift    (w32_gdc5_shift),\n"
+         "\t.w32_gdc6_map      (w32_gdc6_map),"),
+    ],
+    "z486_MiSTer/src/memory/main_memory.sv": [
+        ("    input      [1:0]  ram_size,         // 0/1/2/3 = 16/32/64/128MB",
+         "    input      [1:0]  ram_size,         // 0/1/2/3 = 16/32/64/128MB\n"
+         "    input             w32_on,           // MEGA65 W32i (z486_sources.py): 2 MB of video memory\n"
+         "    input             w32_lin_ok,       // MEGA65 W32i: CRTC 36h bit 4 with CR30 from 128 MB up\n"
+         "    input      [7:0]  w32_lin_base,     // MEGA65 W32i: CR30, the window's base in 4 MB units"),
+        ("wire lfb_rgn = (cpu_addr[31:22] == 10'h03E);",
+         "wire lfb_rgn = (cpu_addr[31:22] == 10'h03E) ||   // MEGA65 W32i (z486_sources.py): and CR30's window\n"
+         "               (w32_lin_ok && cpu_addr[31:22] == {2'b00, w32_lin_base});"),
+        # the W32i card has 2 MB (CRTC 37h): its banks and the linear window wrap at 2 MB
+        ("(vga_chain4 ? {10'b0, bank, cpu_addr[15:0]} :",
+         "(vga_chain4 ? {10'b0, bank[5] & ~w32_on, bank[4:0], cpu_addr[15:0]} :   // MEGA65 W32i: 2 MB"),
+        ("{8'b0, bank, cpu_addr[15:2],",
+         "{8'b0, bank[5] & ~w32_on, bank[4:0], cpu_addr[15:2],"),
+        ("fb_ddram_addr <= (32'h3F80_0000 | {10'b0, cpu_addr[21:0]}) >> 3;",
+         "fb_ddram_addr <= (32'h3F80_0000 | {10'b0, cpu_addr[21] & ~w32_on, cpu_addr[20:0]}) >> 3;   // MEGA65 W32i: 2 MB"),
+    ],
+}
+for _rel, _patches in W32_PATCHES.items():
+    PATCHES.setdefault(_rel, []).extend(_patches)
+
+# The W32i, phase 3: the MMU region (32 KB at B8000h with GDC 6's memory map 01, at A8000h with
+# 10/11, while CRTC 36h bit 3 or 5 is set and bit 4, the linear window, is not; 86Box
+# et4000w32p_recalcmapping) goes from main_memory.sv to CORE/sv/w32/w32_acl.sv (the apertures,
+# the register page and the accelerator), whose DDR3 port system.sv hands out to the wrapper's
+# w32_arb. The CPU does not cache A0000h-BFFFFh (z486_pkg.sv is_device_page).
+W32_ACL_PATCHES = {
+    "z486_MiSTer/src/memory/main_memory.sv": [
+        ("    input      [7:0]  w32_lin_base,     // MEGA65 W32i: CR30, the window's base in 4 MB units",
+         "    input      [7:0]  w32_lin_base,     // MEGA65 W32i: CR30, the window's base in 4 MB units\n"
+         "    input      [1:0]  w32_mmu_at,       // MEGA65 W32i: the MMU region: 0 none, 1 A8000h, 2 B8000h\n"
+         "    output reg        w32m_req,         // MEGA65 W32i: an access to it (CORE/sv/w32/w32_acl.sv)\n"
+         "    output reg [14:0] w32m_addr,\n"
+         "    output reg  [3:0] w32m_be,\n"
+         "    output reg [31:0] w32m_din,\n"
+         "    output reg        w32m_we,\n"
+         "    input             w32m_done,\n"
+         "    input      [31:0] w32m_dout,"),
+        ("               (w32_lin_ok && cpu_addr[31:22] == {2'b00, w32_lin_base});",
+         "               (w32_lin_ok && cpu_addr[31:22] == {2'b00, w32_lin_base});\n"
+         "// MEGA65 W32i (z486_sources.py): the MMU region, 32 KB\n"
+         "wire w32_mmu_rgn = (w32_mmu_at == 2'd1 && cpu_addr[31:15] == 17'h00015) ||\n"
+         "                   (w32_mmu_at == 2'd2 && cpu_addr[31:15] == 17'h00017);"),
+        ("assign mem_valid      = cpu_valid && !vga_rgn && !shared_rgn && !vga_busy && ram_address_in_range(cpu_addr, ram_size);",
+         "assign mem_valid      = cpu_valid && !vga_rgn && !shared_rgn && !w32_mmu_rgn && !vga_busy && ram_address_in_range(cpu_addr, ram_size);"),
+        ("logic [2:0] state;",
+         "logic [3:0] state;   // MEGA65 W32i: W32_WAIT"),
+        ("localparam SHARED_DROP = 7;",
+         "localparam SHARED_DROP = 7;\n"
+         "localparam W32_WAIT = 8;   // MEGA65 W32i: an MMU region access in w32_acl.sv"),
+        ("        fb_linear <= 0;\n    end else begin",
+         "        fb_linear <= 0;\n"
+         "        w32m_req <= 0;   // MEGA65 W32i\n"
+         "    end else begin"),
+        ("                end else if (cpu_valid && (vga_rgn || lfb_rgn) && !cpu_write &&",
+         "                end else if (cpu_valid && (vga_rgn || lfb_rgn || w32_mmu_rgn) && !cpu_write &&   // MEGA65 W32i"),
+        ("                end else if (cpu_valid && lfb_rgn) begin",
+         "                end else if (cpu_valid && w32_mmu_rgn) begin\n"
+         "                    // MEGA65 W32i: the MMU region (CORE/sv/w32/w32_acl.sv), a byte lane at a time there\n"
+         "                    vga_accepted <= 1;\n"
+         "                    vga_busy <= 1;\n"
+         "                    w32m_req <= 1;\n"
+         "                    w32m_addr <= cpu_addr[14:0];\n"
+         "                    w32m_be <= cpu_be;\n"
+         "                    w32m_din <= cpu_din;\n"
+         "                    w32m_we <= cpu_write;\n"
+         "                    state <= W32_WAIT;\n"
+         "                end else if (cpu_valid && lfb_rgn) begin"),
+        ("            default: ;\n        endcase",
+         "            W32_WAIT: begin   // MEGA65 W32i\n"
+         "                w32m_req <= 0;\n"
+         "                if (w32m_done) begin\n"
+         "                    if (!w32m_we) begin\n"
+         "                        vga_dout <= w32m_dout;\n"
+         "                        vga_dout_ready <= 1;\n"
+         "                    end else\n"
+         "                        vga_wr_done <= 1;\n"
+         "                    state <= IDLE;\n"
+         "                    vga_busy <= 0;\n"
+         "                end\n"
+         "            end\n"
+         "            default: ;\n        endcase"),
+    ],
+    "z486_MiSTer/src/system.sv": [
+        ("    output     [56:0] w32_spr,          // MEGA65: the W32i's sprite registers (CORE/sv/w32/w32_sprite.sv)",
+         "    output     [56:0] w32_spr,          // MEGA65: the W32i's sprite registers (CORE/sv/w32/w32_sprite.sv)\n"
+         "    output     [28:0] w32a_ddram_addr,  // MEGA65: the W32i's accelerator's DDR3 port (w32_acl.sv; w32_arb)\n"
+         "    output     [63:0] w32a_ddram_din,\n"
+         "    output      [7:0] w32a_ddram_be,\n"
+         "    output            w32a_ddram_we,\n"
+         "    output            w32a_ddram_rd,\n"
+         "    output      [7:0] w32a_ddram_burstcnt,\n"
+         "    input             w32a_ddram_busy,\n"
+         "    input             w32a_ddram_dout_ready,"),
+        ("assign dbg_w32 = {w32_cr30, w32_cr36, 10'd0, w32_dac_mode, w32_spr_en, w32_lin_low, w32_lin_ok};",
+         "// the MMU region (main_memory.sv): 86Box et4000w32p_recalcmapping; and the accelerator\n"
+         "reg   [1:0] w32_mmu_at;\n"
+         "always @(posedge clk_sys)\n"
+         "\tw32_mmu_at <= (!w32_on || w32_cr36[4] || !(w32_cr36[5] || w32_cr36[3])) ? 2'd0 :\n"
+         "\t              (w32_gdc6_map == 2'b01) ? 2'd2 : w32_gdc6_map[1] ? 2'd1 : 2'd0;\n"
+         "wire        w32m_req, w32m_we, w32m_done;\n"
+         "wire [14:0] w32m_addr;\n"
+         "wire  [3:0] w32m_be;\n"
+         "wire [31:0] w32m_din, w32m_dout;\n"
+         "wire  [7:0] w32_acl_status;\n"
+         "wire  [3:0] w32_acl_starts;\n"
+         "assign dbg_w32 = {w32_cr30, w32_cr36, w32_acl_starts, w32_mmu_at, w32_acl_status[3:0],\n"
+         "                  w32_dac_mode, w32_spr_en, w32_lin_low, w32_lin_ok};"),
+        ("    .w32_lin_base      (w32_lin_base),\n",
+         "    .w32_lin_base      (w32_lin_base),\n"
+         "    .w32_mmu_at        (w32_mmu_at),        // MEGA65 W32i, phase 3\n"
+         "    .w32m_req          (w32m_req),\n"
+         "    .w32m_addr         (w32m_addr),\n"
+         "    .w32m_be           (w32m_be),\n"
+         "    .w32m_din          (w32m_din),\n"
+         "    .w32m_we           (w32m_we),\n"
+         "    .w32m_done         (w32m_done),\n"
+         "    .w32m_dout         (w32m_dout),\n"),
+        ("wire [7:0] iobus_readdata8 =",
+         "// MEGA65: the W32i's MMU region and accelerator (CORE/sv/w32/w32_acl.sv; z486_sources.py)\n"
+         "w32_acl w32_acl (\n"
+         "    .clk               (clk_sys),\n"
+         "    .reset             (reset),\n"
+         "    .req               (w32m_req),\n"
+         "    .req_addr          (w32m_addr),\n"
+         "    .req_be            (w32m_be),\n"
+         "    .req_din           (w32m_din),\n"
+         "    .req_we            (w32m_we),\n"
+         "    .done              (w32m_done),\n"
+         "    .dout              (w32m_dout),\n"
+         "    .cpu_wr            (ddram_we && !ddram_busy),\n"
+         "    .cpu_wr_addr       (ddram_addr),\n"
+         "    .m_addr            (w32a_ddram_addr),\n"
+         "    .m_din             (w32a_ddram_din),\n"
+         "    .m_be              (w32a_ddram_be),\n"
+         "    .m_we              (w32a_ddram_we),\n"
+         "    .m_rd              (w32a_ddram_rd),\n"
+         "    .m_burstcnt        (w32a_ddram_burstcnt),\n"
+         "    .m_busy            (w32a_ddram_busy),\n"
+         "    .m_dout            (ddram_dout),\n"
+         "    .m_dout_ready      (w32a_ddram_dout_ready),\n"
+         "    .status            (w32_acl_status),\n"
+         "    .busy              (),\n"
+         "    .starts            (w32_acl_starts)\n"
+         ");\n\n"
+         "wire [7:0] iobus_readdata8 ="),
+    ],
+}
+for _rel, _patches in W32_ACL_PATCHES.items():
+    PATCHES.setdefault(_rel, []).extend(_patches)
+
 
 def _manifest(path, base, skip=None):
     out = []

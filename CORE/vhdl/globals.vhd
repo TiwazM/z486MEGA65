@@ -68,6 +68,9 @@ constant ASCAL_MASK           : std_logic_vector(7 downto 0) := x"07";
 -- ascal's adaptive polyphase (M2M-UPSTREAM ascal-adaptive: a second coefficient set blended by
 -- brightness, for MiSTer's adaptive scanline filters): off, the firmware loads one set
 constant ASCAL_ADAPTIVE       : boolean := false;
+-- ascal's hardware cursor (M2M-UPSTREAM w32-sprite): the ET4000/W32i's sprite over the SVGA
+-- framebuffer picture (CORE/sv/w32/w32_sprite.sv)
+constant ASCAL_SPRITE         : boolean := true;
 
 --    FONT_*  size of one OSM character (the 8x8 strike, rendered as 16x16 cells)
 constant FONT_FILE            : string  := "../font/Anikki-8x8-m2m.rom";
