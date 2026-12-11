@@ -62,9 +62,10 @@
 --                error, the ones that QNICE's own SD access interrupted, and the SD transfers
 --                started (runs and writes)
 --   0x10         (write) clears 0x10..0x1F (any value)
---   0x80..0x82   (read; main clock counts, free running) the ECC ring (G_LUTRAM = 2): words read
+--   0x80..0x83   (read; main clock counts, free running) the ECC ring (G_LUTRAM = 2): words read
 --                with one bit corrected, words read with two or more wrong (not corrected: the
---                checksum catches them); then G_LUTRAM
+--                checksum catches them); then G_LUTRAM; then the reads left out because the
+--                engine wrote that word on the same clock
 -- Windows 1 and 2: the extent maps, unit u at map word 2048 * u (A: window 1 from 0, B: window
 -- 1 from 2048, the hard disk: window 2 from 0, the CD-ROM: window 2 from 2048). Window 0xFFFF: M2M's CSR (qnice_csr.vhd), one per
 -- unit (qnice_unit_i: the device the Shell selected), which the Shell's manual load talks to and
@@ -249,6 +250,16 @@ architecture synthesis of disk_sd is
    signal c_cons    : unsigned(15 downto 0) := (others => '0');   -- the block the PC has now
    signal c_j       : unsigned(15 downto 0) := (others => '0');   -- the block it waits for
    signal a_slot    : std_logic_vector(4 downto 0) := (others => '0');  -- for pc_mgmt
+   -- a_slot on main_clk, taken at the answer (the rings' read address). a_slot itself is a QNICE
+   -- clock register: straight into the block RAM's read address it changed at any time against
+   -- main_clk, with the RAM's read enabled. Block RAM then reads garbage and can lose stored bits:
+   -- the ECC ring of test cores v041n/o counted about one word with one or two bits wrong per
+   -- 500 answers, about 12 to 110 copies per GB did not match, and the plain block RAM ring of
+   -- v0.1 lost bits near the end of a sector (pc_mgmt parks the address at 511 while it waits,
+   -- so the address that changed was the last word's). LUT RAM is read without a clock, so the
+   -- LUT RAM ring of v0.1 to v0.4.1 did not mind. With a_slot_m (test core v041p, 2026-12-11):
+   -- none in about 13.8 GB of PIOTEST on the board, no word with a wrong bit.
+   signal a_slot_m  : std_logic_vector(4 downto 0) := (others => '0');
 
    -- the write run: sectors w_next - w_have .. of drive w_drv (generation w_gen), w_n of them
    -- from SD block w_blk on; w_have of them are in the write buffer's slots (block k in slot
@@ -266,6 +277,7 @@ architecture synthesis of disk_sd is
    signal w_k       : unsigned(15 downto 0) := (others => '0');
    signal w_base    : unsigned(1 downto 0) := (others => '0');
    signal w_fill    : unsigned(1 downto 0) := (others => '0');
+   signal w_fill_m  : unsigned(1 downto 0) := (others => '0');   -- on main_clk (as a_slot_m)
    signal w_rslot   : unsigned(1 downto 0);                       -- the slot the engine reads
    signal a_fresh   : std_logic := '0';                           -- the answer's x_fresh
 
@@ -343,6 +355,7 @@ architecture synthesis of disk_sd is
    -- the ECC ring's counts (G_LUTRAM = 2; main clock)
    signal ecc_sb    : unsigned(15 downto 0) := (others => '0');
    signal ecc_db    : unsigned(15 downto 0) := (others => '0');
+   signal ecc_col   : unsigned(15 downto 0) := (others => '0');
 
 begin
 
@@ -446,6 +459,7 @@ begin
             when 0      => qnice_data_o <= std_logic_vector(ecc_sb);
             when 1      => qnice_data_o <= std_logic_vector(ecc_db);
             when 2      => qnice_data_o <= std_logic_vector(to_unsigned(G_LUTRAM, 16));
+            when 3      => qnice_data_o <= std_logic_vector(ecc_col);
             when others => null;
          end case;
       end if;
@@ -538,8 +552,8 @@ begin
    end process p_c2q;
 
    -- the ring: the engine's read bytes into the run block's slot; pc_mgmt reads the answer's
-   -- slot (a_slot, its address and its half, is stable from before the answer until the next
-   -- request)
+   -- slot (a_slot_m, a_slot taken on main_clk at the answer, which pc_mgmt sees on the same
+   -- clock: stable until the next answer)
    ring_a_we   <= sd_rdwe when rs = R_RUN and r_wr = '0' else '0';
    ring_a_addr <= std_logic_vector(t_start(4 downto 0) + unsigned(sd_q2c_i(Q2C_RDBLK'low + 4 downto Q2C_RDBLK'low))) &
                   sd_q2c_i(Q2C_RDIDX);
@@ -560,7 +574,7 @@ begin
    ring_w_addr <= ring_w_dout(21 downto 18) & ring_w_dout(16 downto 8);
    ring_we_e   <= ring_w_we and not ring_w_dout(17);
    ring_we_o   <= ring_w_we and ring_w_dout(17);
-   ring_r_addr <= a_slot(4 downto 1) & buf_addr_i;
+   ring_r_addr <= a_slot_m(4 downto 1) & buf_addr_i;
    buf_q       <= ring_q xor x"08" when k_fault = '1' and k_a1 = "111111111" else ring_q;
    buf_rd_o    <= buf_q;
    buf_bad_o   <= k_bad;
@@ -600,6 +614,8 @@ begin
             -- an answer: a_slot and a_fresh are stable from before it (a fresh one is the same
             -- sector again: a copy that matches now counts as fixed)
             k_slot   <= a_slot;
+            a_slot_m <= a_slot;                    -- (stable a QNICE clock before the answer)
+            w_fill_m <= w_fill;                    -- (every change of it is answered)
             k_run    <= '0';
             k_bad    <= '0';
             if a_fresh = '1' then
@@ -707,7 +723,7 @@ begin
    -- G_LUTRAM = 0: the ring's two halves in block RAM
    g_ring_block : if G_LUTRAM = 0 generate
 
-   ring_q <= ring_q_o when a_slot(0) = '1' else ring_q_e;
+   ring_q <= ring_q_o when a_slot_m(0) = '1' else ring_q_e;
 
    i_ring_e : entity work.tdp_ram
       generic map (
@@ -764,7 +780,7 @@ begin
             if ring_w_we = '1' then
                ring(to_integer(unsigned(ring_w_dout(21 downto 8)))) <= ring_w_dout(7 downto 0);
             end if;
-            ring_q <= ring(to_integer(unsigned(std_logic_vector'(a_slot & buf_addr_i))));
+            ring_q <= ring(to_integer(unsigned(std_logic_vector'(a_slot_m & buf_addr_i))));
          end if;
       end process p_ring;
    end generate g_ring_dist;
@@ -794,13 +810,23 @@ begin
       signal e_wb2   : std_logic_vector(10 downto 0) := (others => '0');  -- the one before
       signal e_inj1  : std_logic;
       signal e_inj2  : std_logic;
+      signal e_enb   : std_logic;
+      signal e_en1   : std_logic := '0';                                 -- doutb is new
       signal e_n1    : natural range 0 to C_INJ1 := 0;
       signal e_n2    : natural range 0 to C_INJ2 := 0;
    begin
       e_wea   <= ring_w_we when ring_w_dout(10 downto 8) = "111" else '0';
       e_addra <= ring_w_dout(21 downto 11);                -- the slot, the offset's word
       e_dina  <= ring_w_dout(7 downto 0) & e_pack;
-      e_addrb <= a_slot & buf_addr_i(8 downto 3);
+      e_addrb <= a_slot_m & buf_addr_i(8 downto 3);
+      -- No read of the word written on the same clock. While pc_mgmt waits for an answer it
+      -- parks its address at 511 (the last word) of the answer before's slot, and a new run's
+      -- first block goes into slot 0 again: the engine then writes the word the block RAM reads
+      -- (the simulated benches do it 65 times, all at word 63 of a slot). pc_mgmt does not copy
+      -- then (the engine never writes the slot it copies), so the output may keep the word
+      -- before. (Test core v041o with only this still had bad copies: the cause was a_slot's
+      -- clock, see a_slot_m. This stays as a safeguard; 0x83 counts it.)
+      e_enb   <= '0' when e_wea = '1' and e_addra = e_addrb else '1';
       e_inj1  <= e_wea when G_ECC_INJ > 0 and e_n1 = C_INJ1 else '0';
       e_inj2  <= e_wea when G_ECC_INJ2 > 0 and e_n2 = C_INJ2 else '0';
       p_ecc_q : process (all)
@@ -841,12 +867,16 @@ begin
             end if;
             e_sel <= to_integer(unsigned(buf_addr_i(2 downto 0)));
             e_wb1 <= e_addrb;
+            e_en1 <= e_enb;
             e_wb2 <= e_wb1;
-            if e_wb1 /= e_wb2 and e_sb = '1' then
+            if e_wb1 /= e_wb2 and e_en1 = '1' and e_sb = '1' then
                ecc_sb <= ecc_sb + 1;
             end if;
-            if e_wb1 /= e_wb2 and e_db = '1' then
+            if e_wb1 /= e_wb2 and e_en1 = '1' and e_db = '1' then
                ecc_db <= ecc_db + 1;
+            end if;
+            if e_enb = '0' then
+               ecc_col <= ecc_col + 1;
             end if;
          end if;
       end process p_ecc;
@@ -882,7 +912,7 @@ begin
             injectdbiterra => e_inj2,
             clkb           => main_clk_i,
             rstb           => '0',
-            enb            => '1',
+            enb            => e_enb,
             regceb         => '1',
             addrb          => e_addrb,
             doutb          => e_doutb,
@@ -906,7 +936,7 @@ begin
          wren_a    => '0',
          q_a       => buf_a_q,
          clock_b   => main_clk_i,
-         address_b => std_logic_vector(w_fill) & buf_addr_i,
+         address_b => std_logic_vector(w_fill_m) & buf_addr_i,
          data_b    => buf_wd_i,
          wren_b    => buf_we_i,
          q_b       => open
@@ -926,7 +956,7 @@ begin
       begin
          if rising_edge(main_clk_i) then
             if buf_we_i = '1' then
-               wbuf(to_integer(w_fill & unsigned(buf_addr_i))) <= buf_wd_i;
+               wbuf(to_integer(w_fill_m & unsigned(buf_addr_i))) <= buf_wd_i;
             end if;
          end if;
       end process p_wbuf_w;

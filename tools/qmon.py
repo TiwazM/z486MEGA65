@@ -262,12 +262,13 @@ def disks():
           "%d sectors read fresh from the card, %d of them right then" % (ck[0], ck[1], ck[6], ck[2]))
     if ck[1]:
         print("  the last that did not: slot %d, checksum %04X wanted, %04X read" % (ck[3], ck[4], ck[5]))
-    ecc = dump(0x8080, 0x8082)             # (0 on cores before the ECC ring)
+    ecc = dump(0x8080, 0x8083)             # (0 on cores before the ECC ring)
     if ecc[2] == 1:
         print("ring in LUT RAM")
     elif ecc[2] == 2:
         print("ring in block RAM with ECC (since the core started, 16 bits): %d words read with "
-              "one bit put right, %d with two or more wrong" % (ecc[0], ecc[1]))
+              "one bit put right, %d with two or more wrong; %d reads left out (the word "
+              "written on that clock)" % (ecc[0], ecc[1], ecc[3]))
 
 
 def cd():

@@ -711,11 +711,11 @@ module tb_ide #(
         // the ECC ring (LUTRAM 2): with ECC, words read with a bit put right and none with two;
         // with ECC2, words read with two wrong (their copies are the ones that did not match)
         begin
-            reg [15:0] e1, e2, lr;
-            qrd(28'h0000080, e1); qrd(28'h0000081, e2); qrd(28'h0000082, lr);
+            reg [15:0] e1, e2, lr, ec;
+            qrd(28'h0000080, e1); qrd(28'h0000081, e2); qrd(28'h0000082, lr); qrd(28'h0000083, ec);
             check(lr == LUTRAM && (LUTRAM != 2 || ((ECC == 0 || e1 > 0) && (ECC2 == 0 ? e2 == 0 : e2 > 0))),
-                  $sformatf("ECC ring (G_LUTRAM %0d): %0d words read with a bit put right, %0d with two wrong",
-                            lr, e1, e2));
+                  $sformatf("ECC ring (G_LUTRAM %0d): %0d words read with a bit put right, %0d with two wrong, %0d reads left out (the word written then)",
+                            lr, e1, e2, ec));
         end
         // The CMOS clock from the RTC word (pc_mgmt at its start). A new RTC time without the
         // framework's toggle is not copied; a PC restart (rtc_sync) copies it.

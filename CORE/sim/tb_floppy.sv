@@ -409,9 +409,9 @@ module tb_floppy #(
         $display("      engine: %0d SD reads, %0d writes, %0d runs aborted", eng_reads, eng_writes, eng_aborts);
         // the ECC ring (LUTRAM 2): with ECC, words read with a bit put right, none with two
         begin
-            reg [15:0] e1, e2, lr;
-            qrd(28'h0000080, e1); qrd(28'h0000081, e2); qrd(28'h0000082, lr);
-            $display("      ECC ring (G_LUTRAM %0d): %0d words read with a bit put right, %0d with two wrong", lr, e1, e2);
+            reg [15:0] e1, e2, lr, ec;
+            qrd(28'h0000080, e1); qrd(28'h0000081, e2); qrd(28'h0000082, lr); qrd(28'h0000083, ec);
+            $display("      ECC ring (G_LUTRAM %0d): %0d words read with a bit put right, %0d with two wrong, %0d reads left out (the word written then)", lr, e1, e2, ec);
             if (lr != LUTRAM || (LUTRAM == 2 && ((ECC != 0 && e1 == 0) || e2 != 0))) begin
                 $error("ECC ring: G_LUTRAM %0d, %0d words put right, %0d with two wrong", lr, e1, e2); errors++;
             end

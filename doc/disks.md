@@ -97,7 +97,8 @@ Checked on the board with MS-DOS 6.22 (`fc /b` of a file against itself and
 against fresh copies, 25,151 sectors read and 2,325 written): no wrong data,
 no failed or repeated transfers.
 
-The ring lost bits in block RAM. The 7th Guest's videos broke up, it hung
+The ring lost bits in block RAM (the cause, found in December 2026, is
+below). The 7th Guest's videos broke up, it hung
 now and then, and DOS said "Invalid COMMAND.COM" on its exit: now and then a
 bit of a sector read came out wrong, near the end of the sector, in the
 data's lower bits, a 1 more often than a 0. PIOTEST (below) found 1 to 1500
@@ -133,6 +134,34 @@ match. In simulation (`run_disks.sh` with `LUTRAM=2 ECC=37`, `ECC2=1009`:
 bits injected into every 37th word written, two bits into every 1009th) every
 single bit was put right with no failed copy, and every two-bit word came out
 right on a fresh read. `G_LUTRAM` = 1 is the LUT RAM ring of v0.1 to v0.4.1.
+
+On the board v041n still read wrong words: PIOTEST gave about 110 copies
+per GB that did not match (every one right when read fresh), and the ECC
+put right about 1.1 words per MB and flagged 0.9. The cause was a clock
+crossing, not the block RAM. `a_slot`, the slot `pc_mgmt` reads from, is
+a QNICE-clock register of the engine, and it went straight into the ring's
+read address on the PC's clock; `CORE.xdc` only bounds that path's delay.
+While it waits for the next sector `pc_mgmt` leaves its address at the
+sector's last word with the read enabled, so when the engine moved `a_slot`
+the block RAM saw its address change at any moment around its clock. A
+7-series block RAM wants its address steady around the clock while it is
+enabled, reads included; otherwise the word read is garbage and what is
+stored can be hurt. That explains it all: the bits stored wrong, near the
+end of a sector, how often by where the block RAM sat (the length of
+`a_slot`'s path to it), and none in LUT RAM, which reads without a clock.
+`w_fill`, the write buffer's slot `pc_mgmt` fills, went into the LUT RAM's
+write address the same way (stable whenever `pc_mgmt` writes, but nothing
+checked it). Since test core v041p both reach the PC's side only through
+copies taken on its clock when it sees the engine's answer: every change of
+either is answered, and `pc_mgmt` only reads or fills after that clock.
+Vivado's clock-crossing report (`report_cdc` on v041o) found no other RAM
+whose address, enable or write pins are fed from another clock, apart from
+the framework's HyperRAM receive FIFO, which is clocked by the HyperRAM's
+own strobe on purpose. v041o had also stopped reading the word the engine
+writes on the same clock (`qmon.py disks`: "reads left out", 160 at boot);
+that did not help on the board but stays as a safeguard. v041p on the board
+(2026-12-11): PIOTEST read about 13.8 GB with no copy that did not match,
+no fresh read and no word with a wrong bit.
 
 An SD card that was used in SPI mode before z486 started stays in SPI mode
 until it loses power: the MEGA65's own start-up reads the back card in SPI
