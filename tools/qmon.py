@@ -104,6 +104,9 @@ termios.tcflush(fd, termios.TCIOFLUSH)
 
 
 def read_for(secs, until=b"QMON> "):
+    # Up to and including the first `until`: the Shell may log right after a command's prompt
+    # (the memory report when the menu first opens, "Changing directory to: ..." in the file
+    # browser), in the same read or later; cmd() drops what is left before the next command.
     buf = b""
     end = time.time() + secs
     while time.time() < end:
@@ -111,7 +114,8 @@ def read_for(secs, until=b"QMON> "):
             d = os.read(fd, 4096)
             if d:
                 buf += d
-                if until and buf.endswith(until):
+                if until and until in buf:
+                    buf = buf[:buf.index(until) + len(until)]
                     break
                 continue
         except BlockingIOError:
@@ -125,6 +129,7 @@ cur_dev, cur_win = 0, 0                    # the device window the next D/P comm
 
 
 def cmd(c, secs=5.0):
+    termios.tcflush(fd, termios.TCIFLUSH)  # the Shell's log after the last prompt, if any
     if MONITOR:                            # the monitor reads keys one at a time
         for ch in c.encode():
             os.write(fd, bytes([ch]))
@@ -149,19 +154,25 @@ def poke(addr, val):
 
 
 def dump(start, end):
+    # Three tries: the firmware may not poll the serial port for a moment (the core starting,
+    # the menu closing), and a reply then comes in late or not at all.
     n = end - start + 1
-    if MONITOR:
-        out = cmd("MD%04X%04X" % (start, end))
-    elif 0x8000 <= start <= 0x8FFF:
-        out = cmd("D%04X%04X%04X%04X" % (cur_dev, cur_win, start, n), 5.0 + n / 1500)
-    else:
-        out = cmd("R%04X%04X" % (start, n), 5.0 + n / 1500)
-    words = {}
-    for m in re.finditer(r"^([0-9A-F]{4}): ((?:[0-9A-F]{4} ?)+)", out, re.M):
-        base = int(m.group(1), 16)
-        for i, w in enumerate(m.group(2).split()):
-            words[base + i] = int(w, 16)
-    return [words.get(a) for a in range(start, end + 1)]
+    for _ in range(3):
+        if MONITOR:
+            out = cmd("MD%04X%04X" % (start, end))
+        elif 0x8000 <= start <= 0x8FFF:
+            out = cmd("D%04X%04X%04X%04X" % (cur_dev, cur_win, start, n), 5.0 + n / 1500)
+        else:
+            out = cmd("R%04X%04X" % (start, n), 5.0 + n / 1500)
+        words = {}
+        for m in re.finditer(r"^([0-9A-F]{4}): ((?:[0-9A-F]{4} ?)+)", out, re.M):
+            base = int(m.group(1), 16)
+            for i, w in enumerate(m.group(2).split()):
+                words[base + i] = int(w, 16)
+        got = [words.get(a) for a in range(start, end + 1)]
+        if None not in got:
+            break
+    return got
 
 
 def pc_dev():

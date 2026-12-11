@@ -1066,6 +1066,11 @@ _HCIO_MCK       CMP     0, R4
                 MOVE    R9, R8
                 MOVE    R2, R9
                 RSUB    DISK_AUTO_NAME, 1
+                RSUB    DAN_FLUSH, 1            ; the name into its line now: the
+                                                ; Shell polls the CSRs right after
+                                                ; HANDLE_IO, whose DAN_FLUSH came
+                                                ; before this command (an open menu
+                                                ; drew "CD-ROM:  CD-ROM:  No...")
                 CMP     2, R2                   ; the hard disk: remembered as
                 RBRA    _HCIO_OK, !Z            ; the menu does (HDD_REM_FILE),
                 MOVE    SER_PATH, R8            ; the next start mounts it
