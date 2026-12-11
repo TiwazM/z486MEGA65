@@ -114,7 +114,8 @@ plays games from the CD era. The current version is **v0.4.1** (see
 On an R6: MS-DOS, FreeDOS, Windows 3.11 (SVGA up to 1024x768 in 256 colours
 and 800x600 in 16, Media Player CD audio), Windows 95 (High Color, its own
 CD-ROM driver: AutoRun, CD Player, AVIs from the CD), Windows 98 SE (installed
-from its CD), OS/2 Warp 4 (installed from its CD, its desktop at 640x480),
+from its CD), OS/2 Warp 4 (4.52, installed from its CD, its desktop at 1024x768
+in 256 colours with its ET4000 driver, in 65536 with the Generic VESA GRADD),
 Linux (TinyCore with CorePlus, Damn Small Linux installed onto the hard disk),
 DOOM, SimCity 2000, Wing Commander III, King's Quest VI, Phantasmagoria, The
 7th Guest, Ultima Underworld 1 and 2, Day of the Tentacle (CD talkie), The
@@ -377,8 +378,9 @@ its frames to the network; here the core does that itself.
   bring SciTech's UniVBE engine take it for an ET4000/W32 and can show a black
   screen while they run (The Eleventh Hour, with sound), and Linux's VESA
   framebuffer (`vga=791` and the like) stops with "undefined mode number".
-- OS/2's SVGA support finds 256 KB of video memory, so OS/2's desktop stays at
-  640x480 in 16 colours.
+- OS/2 takes the ET4000 for an ET4000/W32 (port 3CBh answers, which only the W32 has) and
+  offers the W32 driver, which waits for the W32's accelerator: choose "Tseng Laboratories
+  ET4000" (or the Generic VESA GRADD) instead.
 - Windows draws the mouse pointer itself (the ET4000AX has no hardware
   cursor), so it can flicker when the picture under it changes.
 - The Gravis Ultrasound has 512 KB of sample memory (a classic card takes up
