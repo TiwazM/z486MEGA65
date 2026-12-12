@@ -599,7 +599,8 @@ BX_NO_DISK      .ASCII_W "<No Disk>"
 ; in:
 ;
 ;   /z486/boot1.rom  the VGA BIOS     at 0xC0000 (/z486/w32i.rom with the
-;                    menu's "ET4000/W32i": the W32i's BIOS, ET4KW32I.VBI)
+;                    menu's "ET4000/W32i", on by default, when the file is
+;                    there: the W32i's BIOS, ET4KW32I.VBI)
 ;   /z486/boot0.rom  the system BIOS  at 0xF0000 (0xE0000 above 64 KB)
 ;
 ; from the SD card of the settings file. The window is cleared first: the PC
@@ -648,11 +649,9 @@ _PCS_CLR2       MOVE    0, @R5++
                 ; the VGA BIOS from 0xC0000 (at most 128 KB), the system BIOS
                 ; up to 0xFFFFF
 _PCS_VGA        MOVE    R8, R7                  ; R7: device handle
-                MOVE    ERR_PC_BOOT1, R9
-                MOVE    PC_BOOT1, R10
                 ; the menu's "ET4000/W32i" (item PC_OSM_W32, loaded from the
-                ; settings by now): bit (item mod 16) of M2M$CFM_DATA's window
-                ; (item / 16)
+                ; settings by now; on by default): bit (item mod 16) of
+                ; M2M$CFM_DATA's window (item / 16)
                 MOVE    PC_OSM_W32, R3          ; R3: the bit
                 MOVE    R3, R4
                 AND     0xFFFD, SR              ; (SHR shifts X in)
@@ -667,17 +666,31 @@ _PCS_W32B       CMP     0, R3
                 SHR     1, R4
                 SUB     1, R3
                 RBRA    _PCS_W32B, 1
-_PCS_W32T       AND     1, R4
-                RBRA    _PCS_VGA1, Z
-                MOVE    ERR_PC_W32, R9
-                MOVE    PC_W32ROM, R10
-_PCS_VGA1       MOVE    PC_ROM_WIN, R11
+                ; R5: what _PCS_GO writes to PC_DEV_CTL: bit 0 the ROMs are in,
+                ; bit 1 the VGA BIOS is the W32i's (mega65.vhd: the VGA is a
+                ; W32i only then, whatever the menu says later)
+_PCS_W32T       MOVE    1, R5
+                AND     1, R4
+                RBRA    _PCS_AX, Z
+                MOVE    R7, R8                  ; the W32i's BIOS (ET4KW32I.VBI,
+                MOVE    ERR_PC_BOOT1, R9        ; not ours to ship): without the
+                MOVE    PC_W32ROM, R10          ; file the ET4000AX (until
+                MOVE    PC_ROM_WIN, R11         ; 2026-12-12 a fatal error)
+                MOVE    PC_ROM_WIN, R12
+                RSUB    PC_ROM_LOAD, 1
+                RBRA    _PCS_AX, C
+                MOVE    3, R5
+                MOVE    PC_ROM_FILE, R8         ; VESA 116h/117h
+                RSUB    W32_PATCH, 1            ; (bios_patch.asm)
+                RBRA    _PCS_SYS, 1
+_PCS_AX         MOVE    R7, R8                  ; the ET4000AX's BIOS
+                MOVE    ERR_PC_BOOT1, R9
+                MOVE    PC_BOOT1, R10
+                MOVE    PC_ROM_WIN, R11
                 MOVE    PC_ROM_WIN, R12
                 RSUB    PC_ROM_LOAD, 1
                 RBRA    _PCS_RET, C
-                MOVE    PC_ROM_FILE, R8         ; the W32i's (ET4KW32I.VBI):
-                RSUB    W32_PATCH, 1            ; VESA 116h/117h (bios_patch.asm)
-                MOVE    R7, R8
+_PCS_SYS        MOVE    R7, R8
                 MOVE    ERR_PC_BOOT0, R9
                 MOVE    PC_BOOT0, R10
                 MOVE    PC_BIOS_WIN, R11
@@ -753,7 +766,7 @@ _PCS_GO         MOVE    M2M$RAMROM_DEV, R8
                 MOVE    M2M$RAMROM_4KWIN, R8
                 MOVE    0, @R8
                 MOVE    M2M$RAMROM_DATA, R8
-                MOVE    1, @R8
+                MOVE    R5, @R8                 ; 1, or 3 with the W32i's BIOS
                 XOR     R8, R8
                 XOR     R9, R9
 
@@ -857,8 +870,6 @@ ERR_PC_NOSD     .ASCII_P "z486 loads its BIOS from /z486 on\n"
                 .ASCII_W "the SD card, but cannot mount one.\n"
 ERR_PC_BOOT1    .ASCII_P "Cannot load the VGA BIOS\n"
                 .ASCII_W "/z486/boot1.rom (at most 128 KB).\n"
-ERR_PC_W32      .ASCII_P "Cannot load the W32i's BIOS\n"
-                .ASCII_W "/z486/w32i.rom (menu ET4000/W32i).\n"
 ERR_PC_BOOT0    .ASCII_P "Cannot load the system BIOS\n"
                 .ASCII_W "/z486/boot0.rom (at most 128 KB).\n"
 

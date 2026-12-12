@@ -1002,8 +1002,9 @@ def scancodes(text):
         z = text[i]
         end = text.find("}", i) if z == "{" else -1
         names = text[i + 1:end].split("+") if end > i else []
-        if names and all(n in NAMED for n in names):   # {F3}, {CTRL+ALT+DEL}
-            codes = [NAMED[n] for n in names]
+        if names and all(n in NAMED or (len(n) == 1 and n.lower() in KEYS2) for n in names):
+            # {F3}, {CTRL+ALT+DEL}, {ALT+A} (a letter or digit as its key, no Shift)
+            codes = [NAMED[n] if n in NAMED else bytes((KEYS2[n.lower()],)) for n in names]
             out += b"".join(codes) + b"".join(key_up(c) for c in reversed(codes))
             i = end + 1
             continue
@@ -1170,7 +1171,16 @@ elif args and args[0] == "pic":
     pc_dev()
     print(pic_8042())
 elif args and args[0] == "w32":
+    roms = pc_ctl_read(0x0000)
+    print("VGA: %s" % ("unknown (no answer: the firmware stopped?)" if roms is None else
+                       "the ET4000/W32i (its BIOS /z486/w32i.rom loaded at the core's start)"
+                       if roms & 2 else "the ET4000AX (the menu's ET4000/W32i off, or no "
+                       "/z486/w32i.rom at the core's start), or a core from before "
+                       "2026-12-12, which does not say" if roms & 1 else
+                       "the BIOS ROMs not loaded yet"))
     lo, hi = pc_ctl_read(0x0054), pc_ctl_read(0x0055)
+    if lo is None or hi is None:
+        sys.exit("no answer from the firmware")
     cr30, cr36 = hi >> 8, hi & 0xFF
     depth = {0: "8 bit", 1: "15 bit", 2: "24 bit", 3: "16 bit", 4: "15 bit", 5: "15 bit",
              6: "16 bit", 7: "24 bit"}[lo >> 3 & 7]

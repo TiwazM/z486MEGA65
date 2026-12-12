@@ -395,7 +395,7 @@ constant C_MENU_SND_GUS       : natural := 86;  -- Sound: the GUS alone (87: bot
 constant C_MENU_GUSV_FULL     : natural := 91;  -- GUS volume: full (92: -6 dB, the default)
 constant C_MENU_GUSV_12       : natural := 93;  -- GUS volume: -12 dB
 constant C_MENU_NET           : natural := 96;  -- the NE2000 and the Ethernet port (default off)
-constant C_MENU_W32           : natural := 97;  -- the VGA is an ET4000/W32i (default off; CORE/sv/w32)
+constant C_MENU_W32           : natural := 97;  -- the VGA is an ET4000/W32i (default on; CORE/sv/w32)
 constant C_MENU_RESET         : natural := 100; -- momentary: m2m-rom.asm resets through the CSR
 
 -- The internal floppy drive as a PC drive writes (fdd_phys.vhd); false: a read-only build
@@ -457,8 +457,8 @@ signal main_joy_raw           : std_logic_vector(4 downto 0) := (others => '0');
 signal main_joy_deb           : std_logic_vector(4 downto 0) := (others => '0');
 signal main_joy_cnt           : t_joy_cnt := (others => 0);
 signal main_ddram_rst         : std_logic;
-signal main_pc_roms_ok        : std_logic_vector(0 downto 0);
-signal qnice_pc_roms_ok       : std_logic_vector(0 downto 0) := "0";
+signal main_pc_roms_ok        : std_logic_vector(1 downto 0);
+signal qnice_pc_roms_ok       : std_logic_vector(1 downto 0) := "00";
 
 -- The SDRAM clock (clk.vhd) and its phase, set from QNICE (C_DEV_PC_CTL, address 1)
 signal main_sdram_clk         : std_logic;
@@ -1314,8 +1314,11 @@ begin
          -- the menu's "Network card": the NE2000 at 300h, IRQ 10, on the Ethernet port
          ne2k_enable        => main_osm_control_i(C_MENU_NET),
          ne2k_mac           => eth_mac,
-         -- the menu's "ET4000/W32i": the VGA is a W32i (its BIOS: m2m-rom.asm, at the core's start)
-         w32_on             => main_osm_control_i(C_MENU_W32),
+         -- the VGA is a W32i when the firmware loaded the W32i's BIOS (m2m-rom.asm, at the core's
+         -- start: the menu's "ET4000/W32i", on by default, and /z486/w32i.rom there), so that the
+         -- hardware always matches the BIOS; until 2026-12-12 the menu line itself, which a
+         -- settings file from another card or menu could turn off under the loaded BIOS
+         w32_on             => main_pc_roms_ok(1),
          dbg_w32            => main_dbg_w32,
          spr_wr             => fb_spr_wr_o,
          spr_a              => fb_spr_a_o,
@@ -2688,9 +2691,10 @@ begin
    qnice_flip_joyports_o      <= '0';
 
    -- C_DEV_PC_CTL (globals.vhd):
-   --    0x0000      bit 0 = the PC's BIOS ROMs are in HyperRAM. Written by m2m-rom.asm
-   --                (PREP_START); cleared with QNICE, whose firmware then loads them again.
-   --                Clearing and setting it resets the PC.
+   --    0x0000      bit 0 = the PC's BIOS ROMs are in HyperRAM, bit 1 = its VGA BIOS is the
+   --                W32i's (/z486/w32i.rom: the VGA is an ET4000/W32i, else the ET4000AX).
+   --                Written by m2m-rom.asm (PREP_START); cleared with QNICE, whose firmware then
+   --                loads them again. Clearing and setting it resets the PC.
    --    0x0001      the SDRAM clock's phase, signed fine steps from 292.5 degrees (clk.vhd)
    --    0x0002      read: where the phase shift is
    --    0x0003      bit 0 = the L2 cache is on (guest_l2.sv; default on, switching it on
@@ -2769,7 +2773,7 @@ begin
       if falling_edge(qnice_clk_i) then
          if qnice_dev_ce_i = '1' and qnice_dev_we_i = '1' and qnice_dev_id_i = C_DEV_PC_CTL then
             if qnice_dev_addr_i = x"0000000" then
-               qnice_pc_roms_ok(0) <= qnice_dev_data_i(0);
+               qnice_pc_roms_ok    <= qnice_dev_data_i(1 downto 0);
             elsif qnice_dev_addr_i = x"0000001" then
                qnice_sdram_ps_target <= qnice_dev_data_i;
             elsif qnice_dev_addr_i = x"0000003" then
@@ -2824,7 +2828,7 @@ begin
             qnice_min_push <= '0';
          end if;
          if qnice_rst_i = '1' then
-            qnice_pc_roms_ok(0) <= '0';
+            qnice_pc_roms_ok    <= "00";
             qnice_l2_on         <= "11";
             qnice_hr_gap        <= x"1D";
          end if;
@@ -2861,7 +2865,7 @@ begin
 
       put(qnice_disk_sel = '1', qnice_disk_data);
       put(qnice_dev_id_i = C_DEV_PC_CDTOC, qnice_cdtoc_q);
-      put(v_blk0 and v_low = 0, x"000" & "000" & qnice_pc_roms_ok(0));
+      put(v_blk0 and v_low = 0, x"000" & "00" & qnice_pc_roms_ok);
       put(v_blk0 and v_low = 1, qnice_sdram_ps_target);
       put(v_blk0 and v_low = 2, qnice_sdram_ps_pos);
       put(v_blk0 and v_low = 3, x"000" & "00" & qnice_l2_on);
@@ -2975,7 +2979,7 @@ begin
    -- A level that changes once per boot
    i_cdc_pc_roms_ok : entity work.cdc_stable
       generic map (
-         G_DATA_SIZE    => 1
+         G_DATA_SIZE    => 2
       )
       port map (
          src_data_i => qnice_pc_roms_ok,

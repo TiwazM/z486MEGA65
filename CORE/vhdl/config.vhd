@@ -310,10 +310,13 @@ constant OPTM_S_SAVING     : string := "<Saving>";
 --    96  Network card            C_MENU_NET (default off): the NE2000 at 300h, IRQ 10
 --                                (ne2000_z486.sv) on the Ethernet port (eth_port.vhd); off:
 --                                nothing at 300h, the PHY in reset
---    97  ET4000/W32i             C_MENU_W32 (default off): the VGA is a Tseng ET4000/W32i
+--    97  ET4000/W32i             C_MENU_W32 (default on): the VGA is a Tseng ET4000/W32i
 --                                (CORE/sv/w32, z486_sources.py) with /z486/w32i.rom as its
---                                BIOS (m2m-rom.asm, at the core's start); off: the ET4000AX
---                                with /z486/boot1.rom
+--                                BIOS (m2m-rom.asm, at the core's start); off, or on without
+--                                that file: the ET4000AX with /z486/boot1.rom. On by default
+--                                since 2026-12-12: a settings file from an older menu resets
+--                                to the defaults, and the W32i came up off on every card the
+--                                core had not seen yet
 --    98  ----
 --    99  Help
 --    100 Reset the PC            C_MENU_RESET
@@ -554,7 +557,7 @@ constant OPTM_GROUPS       : OPTM_GTYPE := ( OPTM_G_TEXT + OPTM_G_HEADLINE,     
                                              OPTM_G_LINE,                              -- 94
                                              OPTM_G_CLOSE + OPTM_G_SUBMENU,            -- 95 Back
                                              OPTM_G_NET + OPTM_G_SINGLESEL,            -- 96 Network card
-                                             OPTM_G_W32 + OPTM_G_SINGLESEL,            -- 97 ET4000/W32i
+                                             OPTM_G_W32 + OPTM_G_SINGLESEL + OPTM_G_STDSEL, -- 97 ET4000/W32i
                                              OPTM_G_LINE,                              -- 98
                                              OPTM_G_HELP,                              -- 99 Help
                                              OPTM_G_RESET + OPTM_G_SINGLESEL,          -- 100 Reset the PC
