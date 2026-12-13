@@ -2,10 +2,12 @@
 // MEGA65's patched main_memory.sv (CORE/gen/, tools/z486_sources.py), plus the case "chain-4 banks":
 // outside the SVGA modes, banks 4..31 go to the DDR3 framebuffer at bank * 64 KB (bank bit 5
 // ignored there), banks 0..3 stay in the plane RAM, the SVGA modes keep all six bank bits.
+// W32_ON = 1: the W32i card (z486_sources.py W32_PATCHES): 2 MB, so bank bit 5 is ignored in
+// the SVGA modes as well, and CR30's linear window reaches the same DDR3 words as the banks.
 // Run: CORE/sim/run_main_memory_svga.sh
 `timescale 1ns / 1ps
 
-module tb_main_memory_svga #(parameter ENABLE_SHARED_MAILBOX = 0);
+module tb_main_memory_svga #(parameter ENABLE_SHARED_MAILBOX = 0, parameter W32_ON = 0);
     logic clk = 0;
     logic reset = 1;
     always #5 clk = ~clk;
@@ -61,6 +63,19 @@ module tb_main_memory_svga #(parameter ENABLE_SHARED_MAILBOX = 0);
     logic fb_ddram_dout_ready = 0;
     logic [7:0] fb_ddram_burstcnt;
     logic fb_ddram_busy = 0;
+    // the W32i's ports (z486_sources.py W32_PATCHES / W32_ACL_PATCHES); W32_ON = 1 is the W32i
+    // card: 2 MB, so bank bit 5 is ignored in the SVGA modes too
+    logic w32_on = W32_ON;
+    logic w32_lin_ok = 0;
+    logic [7:0] w32_lin_base = 0;
+    logic [1:0] w32_mmu_at = 0;
+    logic w32m_req;
+    logic [14:0] w32m_addr;
+    logic [3:0] w32m_be;
+    logic [31:0] w32m_din;
+    logic w32m_we;
+    logic w32m_done = 0;
+    logic [31:0] w32m_dout = 0;
 
     main_memory #(.ENABLE_SHARED_MAILBOX(ENABLE_SHARED_MAILBOX)) dut (.*);
     logic [63:0] shared_mem [0:1023];
@@ -329,13 +344,40 @@ module tb_main_memory_svga #(parameter ENABLE_SHARED_MAILBOX = 0);
                 @(posedge clk);
                 #1;
             end while (!cpu_ready);
-            if (fb_ddram_addr !== ((32'h3FA4_0010) >> 3))
-                $fatal(1, "SVGA bank 24 write address %08x", fb_ddram_addr);
+            if (fb_ddram_addr !== ((W32_ON ? 32'h3F84_0010 : 32'h3FA4_0010) >> 3))
+                $fatal(1, "SVGA bank 24 write address %08x (W32_ON %0d)", fb_ddram_addr, W32_ON);
             @(negedge clk);
             cpu_valid = 0;
             cpu_write = 0;
             repeat (4) @(negedge clk);
-            $display("PASS: chain-4 banks 4..31 outside SVGA in DDR3 (bit 5 ignored), 0..3 in plane RAM");
+            if (W32_ON) begin
+                // the W32i: CR30's linear window (64 MB here) at offset 4 * 64 KB + 10h reaches
+                // the DDR3 word that chain-4 bank 4 reached outside the SVGA modes above
+                vga_fb_en = 0;
+                w32_lin_ok = 1;
+                w32_lin_base = 8'h10;
+                @(negedge clk);
+                cpu_addr = 32'h0404_0010;
+                cpu_be = 4'hF;
+                cpu_valid = 1;
+                cpu_write = 0;
+                do begin
+                    @(posedge clk);
+                    #1;
+                end while (!cpu_ready);
+                if (fb_ddram_addr !== ((32'h3F84_0010) >> 3))
+                    $fatal(1, "W32 linear window read address %08x", fb_ddram_addr);
+                @(negedge clk);
+                cpu_valid = 0;
+                do begin
+                    @(posedge clk);
+                    #1;
+                end while (!cpu_resp_valid);
+                w32_lin_ok = 0;
+                vga_fb_en = 1;
+                repeat (4) @(negedge clk);
+            end
+            $display("PASS: chain-4 banks 4..31 outside SVGA in DDR3 (bit 5 ignored), 0..3 in plane RAM (W32_ON %0d)", W32_ON);
         end
 
         // A larger physical SDRAM module must not leak past the guest RAM
