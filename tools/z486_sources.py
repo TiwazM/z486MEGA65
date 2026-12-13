@@ -705,6 +705,53 @@ PATCHES = {
     # at 09h) tells the wrapper the pixels are 24 bit (CORE/sim/build/vbe/VBECRTC.COM).
     # vga_565 tells the wrapper to read 16-bit pixels as 565 (CORE/sim/build/vbe/VBEPROBE.COM
     # shows what the BIOS reads back)
+    # main_memory.sv: chain-4 banks 4 and up outside the SVGA modes. The plane RAM holds four
+    # 64 KB banks in chain 4 (vga.v takes seg[1:0]); on an ET4000 the bank (3CDh, 3CBh) reaches
+    # the whole linear memory whatever the display mode. OS/2's SVGA.EXE (TsengGetVRAMSize)
+    # sizes the memory so: chain 4 on in text mode, a pattern in bank 0, then banks 4, 8 ... 64
+    # until bank 0 changes; it found 256 KB, so SVGADATA.PMI got no 256-colour mode. Banks 4..31
+    # now go to the DDR3 framebuffer at bank * 64 KB like the SVGA modes; bank bit 5 is ignored
+    # there, so bank 32 is bank 0 again: 2 MB, as CR37/CR32 and the VESA BIOS report. Banks 0..3
+    # stay in the plane RAM (shown in mode 13h-like modes, Alien Carnage), the SVGA modes
+    # (vga_fb_en) are unchanged.
+    "z486_MiSTer/src/memory/main_memory.sv": [
+        ("wire vga_rgn = (cpu_addr[31:17] == 'h5) && ((cpu_addr[16:15] & vga_mask) == vga_cmp);",
+         "wire vga_rgn = (cpu_addr[31:17] == 'h5) && ((cpu_addr[16:15] & vga_mask) == vga_cmp);\n"
+         "// MEGA65: chain-4 banks 4..31 outside the SVGA modes in the DDR3 framebuffer (z486_sources.py)\n"
+         "wire [5:0] vga_c4_seg = cpu_write ? vga_wr_seg : vga_rd_seg;\n"
+         "wire       vga_c4_hi  = !vga_fb_en && vga_chain4 && (vga_c4_seg[4:2] != 3'd0);\n"
+         "wire       vga_fb_use = vga_fb_en || vga_c4_hi;\n"
+         "wire [5:0] vga_fb_rd_bank = vga_c4_hi ? {1'b0, vga_rd_seg[4:0]} : vga_rd_seg;\n"
+         "wire [5:0] vga_fb_wr_bank = vga_c4_hi ? {1'b0, vga_wr_seg[4:0]} : vga_wr_seg;"),
+        ("                if (!vga_fb_en) begin\n                    vga_address[16:2] <= cpu_addr[16:2];",
+         "                if (!vga_fb_use) begin\n                    vga_address[16:2] <= cpu_addr[16:2];"),
+        ("                        if (vga_fb_en) begin\n"
+         "                            // SVGA: read back from the DDR3 framebuffer (banked by vga_rd_seg)\n"
+         "                            state <= FB_READ;\n"
+         "                            if (vga_chain4) begin\n"
+         "                                fb_ddram_addr <= framebuffer_byte_address(vga_rd_seg) >> 3;\n"
+         "                                fb_read_high_dword <= cpu_addr[2];\n"
+         "                            end else begin\n"
+         "                                fb_ddram_addr <= framebuffer_byte_address(vga_rd_seg) >> 3;",
+         "                        if (vga_fb_use) begin\n"
+         "                            // SVGA: read back from the DDR3 framebuffer (banked by vga_rd_seg)\n"
+         "                            state <= FB_READ;\n"
+         "                            if (vga_chain4) begin\n"
+         "                                fb_ddram_addr <= framebuffer_byte_address(vga_fb_rd_bank) >> 3;\n"
+         "                                fb_read_high_dword <= cpu_addr[2];\n"
+         "                            end else begin\n"
+         "                                fb_ddram_addr <= framebuffer_byte_address(vga_rd_seg) >> 3;"),
+        ("                    end else if (vga_fb_en) begin\n"
+         "                        // SVGA: write into the DDR3 linear framebuffer (banked by vga_wr_seg)\n"
+         "                        state <= FB_WRITE;\n"
+         "                        if (vga_chain4) begin\n"
+         "                            fb_ddram_addr <= framebuffer_byte_address(vga_wr_seg) >> 3;",
+         "                    end else if (vga_fb_use) begin\n"
+         "                        // SVGA: write into the DDR3 linear framebuffer (banked by vga_wr_seg)\n"
+         "                        state <= FB_WRITE;\n"
+         "                        if (vga_chain4) begin\n"
+         "                            fb_ddram_addr <= framebuffer_byte_address(vga_fb_wr_bank) >> 3;"),
+    ],
     "z486_MiSTer/src/soc/vga.v": [
         ("\toutput reg          scanline_done\n);",
          "\toutput reg          scanline_done,\n\n"
