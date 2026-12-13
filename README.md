@@ -378,9 +378,17 @@ its frames to the network; here the core does that itself.
   bring SciTech's UniVBE engine take it for an ET4000/W32 and can show a black
   screen while they run (The Eleventh Hour, with sound), and Linux's VESA
   framebuffer (`vga=791` and the like) stops with "undefined mode number".
-- OS/2 takes the ET4000 for an ET4000/W32 (port 3CBh answers, which only the W32 has) and
-  offers the W32 driver, which waits for the W32's accelerator: choose "Tseng Laboratories
-  ET4000" (or the Generic VESA GRADD) instead.
+- OS/2 offers its "Tseng Laboratories ET4000/W32, /W32i, /W32p" driver (for
+  the W32i, and for the ET4000AX too, whose port 3CBh answers as only a W32's
+  does). With it the desktop did not start (tried before OS/2 found 2 MB; not
+  since). Choose "Tseng Laboratories ET4000" (1024x768 in 256 colours) or the
+  Generic VESA GRADD instead, and answer No when the installer says the adapter
+  does not support it. On the Warp 4.52 CD its profile
+  `C:\OS2\INSTALL\PSTSENG.DSC` names a `COMDFB` profile the CD does not have,
+  so the installer stops: remove that entry (the `"COMDFB"` key and the four
+  quoted values after it, with their `*` comment lines) and change the chain
+  count above it from 8 to 7 first, and keep that file when the installer
+  offers to overwrite it.
 - Windows draws the mouse pointer itself (the ET4000AX has no hardware
   cursor), so it can flicker when the picture under it changes.
 - The Gravis Ultrasound has 512 KB of sample memory (a classic card takes up
