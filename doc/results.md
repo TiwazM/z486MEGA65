@@ -355,6 +355,24 @@ placement): something outside the timing analysis was marginal in that one
 placement. If a new build shows no POST 77, build again before suspecting the
 change.
 
+Found 2026-12-13: the CPU's reset release was never timed. `CORE.xdc` cut every
+path from `system.sv`'s `cpu_reset_n` and `boot_done` (copied from
+`z486_mister.sdc`, "asynchronous by design"), but both are main-clock registers
+driving z486's synchronous reset, some asynchronous clears and ~21,000 other
+endpoints. Measured on saved layouts (`tools/reset_skew.tcl`), the release took
+31-49 ns, ~7,500 of ~12,400 CPU endpoints past one 15.15 ns clock, in good and
+bad layouts alike: the CPU left reset over two to three clocks, differently in
+each layout. v042w8 (fresh `impl strong`) never started the PC; v042w8d, the same
+sources placed again, ran DOS and the benchmarks but stopped every Windows 95
+start with a #GP that the whole-PC simulation of the same sources does not show.
+Now `cpu_reset_n` is timed and replicated (recovery and removal at the clears
+included) and releases the CPU 8 clocks after `boot_done` rose; `boot_done` is
+bounded to two clocks only into the CPU, which is held in reset while it
+changes, and single-clock elsewhere. v042w9 (the same sources plus this): main
+clock +0.324 ns, reset recovery +3.86 ns and removal +2.49 ns at all 1,291 clear
+pins, release setup +2.16 / hold +0.30 ns (`tools/reset_check.tcl`); on the
+board 10 of 10 PC resets to DOS and 7 of 7 Windows 95 starts.
+
 The first booting build (the SDRAM clock at 292.5 degrees) had +0.327 ns, out of
 97,745 endpoints, with 67.1K LUTs (50%), 33.8K registers and 141.5 block RAM
 tiles. The debug build before it (a full `impl strong` with the phase still at 180

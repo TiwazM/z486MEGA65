@@ -1214,6 +1214,31 @@ W32_ACL_PATCHES = {
 for _rel, _patches in W32_ACL_PATCHES.items():
     PATCHES.setdefault(_rel, []).extend(_patches)
 
+# The CPU's reset release. z486_mister.sdc cuts every path from cpu_reset_n and boot_done
+# ("asynchronous by design"), and CORE.xdc did the same, but both are clk_sys registers: the
+# release of z486's synchronous reset (and of some asynchronous clears) went untimed and reached
+# its ~12,400 endpoints over two to three clocks, differently in every layout (31-49 ns measured,
+# ~7,500 endpoints past one 15.15 ns period, good and bad layouts alike: tools/reset_skew.tcl).
+# Now cpu_reset_n is timed (CORE.xdc) and replicated, and it releases the CPU 8 clocks after
+# boot_done rose, so boot_done (bounded to two clocks into the CPU, CORE.xdc) is steady by then.
+# tools/reset_check.tcl checks a routed layout's reset paths (recovery/removal, setup/hold).
+RESET_PATCHES = {
+    "z486_MiSTer/src/system.sv": [
+        ("reg         cpu_reset_n;\n",
+         "(* max_fanout = 256 *)  // MEGA65: replicated near its loads, and timed (CORE.xdc)\n"
+         "reg         cpu_reset_n;\n"),
+        ("            BOOT_COMPLETE: begin\n                boot_done <= 1;\n",
+         "            BOOT_COMPLETE: begin\n                boot_done <= 1;\n"
+         "                // MEGA65 (z486_sources.py): the CPU leaves reset 8 clocks after boot_done\n"
+         "                // rose (cpu_reset_n stays low meanwhile), so boot_done is steady by then\n"
+         "                if (!boot_done)\n"
+         "                    cpu_warm_reset_count <= 4'd8;\n"
+         "                else\n"),
+    ],
+}
+for _rel, _patches in RESET_PATCHES.items():
+    PATCHES.setdefault(_rel, []).extend(_patches)
+
 
 def _manifest(path, base, skip=None):
     out = []

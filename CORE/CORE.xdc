@@ -65,9 +65,21 @@ set_false_path -from [get_cells -hierarchical -filter {IS_SEQUENTIAL && NAME =~ 
 set_max_delay -datapath_only 10.000 -from [get_cells -hierarchical -filter {IS_SEQUENTIAL && NAME =~ CORE/i_z486/w32_sprite/regs_o*}] -to [get_clocks hdmi_clk]
 set_max_delay -datapath_only 10.000 -from [get_cells -hierarchical -filter {IS_SEQUENTIAL && NAME =~ CORE/i_z486/w32_sprite/tog_o*}] -to [get_clocks hdmi_clk]
 
-## z486_mister.sdc: the reset and boot hand-over registers are asynchronous by design
-set_false_path -from [get_cells -hierarchical -filter {IS_SEQUENTIAL && NAME =~ CORE/i_z486/*cpu_reset_n*}]
-set_false_path -from [get_cells -hierarchical -filter {IS_SEQUENTIAL && NAME =~ CORE/i_z486/*boot_done*}]
+## The reset and boot hand-over registers (system.sv, clk_sys = main_clk). z486_mister.sdc cuts
+## both ("asynchronous by design"); here the cut let the CPU's reset release reach its ~12,400
+## endpoints over two to three clocks, differently in every layout (tools/reset_skew.tcl;
+## tools/reset_check.tcl checks a routed layout's reset paths).
+## cpu_reset_n is now timed like any main_clk path, its asynchronous clears included (recovery and
+## removal; replicated: max_fanout in system.sv, via z486_sources.py). AMD (UG949) asks for reset
+## deassertion to be timed.
+## boot_done is timed too, except into the CPU (z486_cpu): only there do its consumers wait for it.
+## It rises 8 clocks before cpu_reset_n releases the CPU and falls in the clock that puts the CPU
+## into reset, so a CPU flop sees a changing boot_done only while it is held in reset; two clocks
+## bound those paths. Its other consumers (system.sv's SDRAM and DDR port selects between the boot
+## loader and the CPU / framebuffer, the DMA snoop) do not wait and keep the single-clock check.
+set_max_delay -datapath_only 30.000 \
+    -from [get_cells -hierarchical -filter {IS_SEQUENTIAL && NAME =~ CORE/i_z486/*boot_done*}] \
+    -to   [get_cells -hierarchical -filter {IS_SEQUENTIAL && NAME =~ CORE/i_z486/core/z486_cpu/*}]
 
 ## Floorplan: the CPU in the middle of the chip, clock regions X0Y1..X1Y2 (rows 50..149), next
 ## to the SDRAM controller (bank 34, X1Y2). Unconstrained, it spread over six clock regions across
