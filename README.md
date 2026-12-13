@@ -357,6 +357,15 @@ with 02 and stays the same on the same MEGA65.
   NE2000 and TCP/IP: with them, Internet Explorer 3 stopped with a fatal
   exception 0E in IFSMGR.
 
+- Windows 98 SE: Add New Hardware, letting it search, finds the "NE2000
+  Compatible" and installs TCP/IP with DHCP along with it. If it asks for
+  files from its CD, they are in the CD's `WIN98` folder (`D:\WIN98`). As on
+  Windows 95 the card gets I/O 0300-031F but no interrupt: in Device Manager,
+  Resources, untick "Use automatic settings", change the Interrupt Request to
+  10, answer No when Windows asks to shut down and turn off (the card needs no
+  change), and restart. Internet Explorer 5 shows the MSN sign-up until the
+  Internet Connection Wizard ("Connect to the Internet") has run once.
+
 The card is georgemog's NE2000 for ao486 on MiSTer, a model of the RTL8019AS
 from apolkosnik's Minimig Ethernet work. On MiSTer a Linux service passes
 its frames to the network; here the core does that itself.
