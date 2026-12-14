@@ -9,7 +9,9 @@
 // the Bochs BIOS's ATA probe and INT 13h do: soft reset (the master, then the slave, which must
 // read cylinder FFFFh), IDENTIFY, LBA28 reads across the image file's two extents, writes, SET
 // MULTIPLE and READ MULTIPLE, an unknown command (aborted), CHS reads and a write (16 heads x 63
-// sectors, the task file counting on); and the CMOS's hard disk bytes. Then
+// sectors, the task file counting on); block mode (SET MULTIPLE 16 and 4, READ and WRITE MULTIPLE:
+// a DRQ block and an interrupt per 16 or 4 sectors, the last block what is left, READ/WRITE
+// SECTORS still one); and the CMOS's hard disk bytes. Then
 // a reset on the clock that starts a sector's copy: the next read's copy still checked.
 // SLOT/CARD0/CARD1: the image on the back card, or a slot without a card (sdslots' ready).
 // CORE/sim/run_disks.sh runs it with xsim.
@@ -366,6 +368,10 @@ module tb_ide #(
         inb(16'h071, v);
     endtask
 
+    // the hard disk's interrupts (ide.v sets irq with a block's or a command's status)
+    integer irq_count = 0;
+    always @(posedge irq14) irq_count++;
+
     integer errors = 0;
     task automatic check(input bit ok, input string what);
         if (ok) $display("ok    %s", what);
@@ -505,6 +511,87 @@ module tb_ide #(
                         lba, lba + n - 1, st, write_errors, once, n, e_busy ? "busy" : "idle"));
     endtask
 
+    // Block mode. SET MULTIPLE MODE with n sectors: taken (1, 2, 4, 8, 16) or aborted
+    task automatic set_multiple(input integer n, input bit ok);
+        reg [7:0] st, er;
+        outb(16'h1f2, n[7:0]); outb(16'h1f6, 8'ha0); outb(16'h1f7, 8'hc6);
+        wait_ready(st);
+        inb(16'h1f1, er);
+        check(ok ? (st & 8'hC9) == 8'h40 : ((st & 8'h01) && er == 8'h04),
+              $sformatf("SET MULTIPLE %0d: status %02x, error %02x (%s)", n, st, er, ok ? "taken" : "aborted"));
+    endtask
+    // the task file when a command has ended: the last sector moved, the count 0
+    task automatic lba_regs(input integer last, input string what);
+        reg [7:0] sc, sn, cl, ch, dh;
+        inb(16'h1f2, sc); inb(16'h1f3, sn); inb(16'h1f4, cl); inb(16'h1f5, ch); inb(16'h1f6, dh);
+        check(sc == 0 && {dh[3:0], ch, cl, sn} == 28'(last) && dh[6],
+              $sformatf("  %s: the task file LBA %0d, count %0d (the last sector: %0d)",
+                        what, {dh[3:0], ch, cl, sn}, sc, last));
+    endtask
+    // READ MULTIPLE, `bs` sectors a block: one DRQ block and one interrupt per bs sectors, the
+    // last block what is left; DRQ stays through a block (the status after its first sector)
+    task automatic read_multiple(input integer lba, input integer n, input integer bs);
+        reg [15:0] w;
+        reg [7:0] st, mid;
+        integer s, j, k, m, bad, blocks, i0, nodrq;
+        bad = 0; blocks = 0; nodrq = 0;
+        i0 = irq_count;
+        ata_cmd(8'hc4, lba, n);
+        s = 0;
+        while (s < n) begin
+            m = (n - s < bs) ? n - s : bs;
+            wait_drq("read multiple");
+            for (j = 0; j < m; j++) begin
+                for (k = 0; k < 256; k++) begin
+                    inw(w);
+                    if (w !== {sdbyte(blk(lba + s + j), 2 * k + 1), sdbyte(blk(lba + s + j), 2 * k)}) bad++;
+                end
+                if (j == 0 && m > 1) begin
+                    inb(16'h1f7, mid);
+                    if ((mid & 8'h88) != 8'h08) nodrq++;
+                end
+            end
+            s += m;
+            blocks++;
+        end
+        wait_ready(st);
+        check(bad == 0 && (st & 8'hC9) == 8'h40 && irq_count - i0 == blocks && nodrq == 0,
+              $sformatf("READ MULTIPLE %0d: LBA %0d-%0d in %0d blocks (%0d words wrong, status %02x, %0d interrupts, DRQ lost in %0d blocks)",
+                        bs, lba, lba + n - 1, blocks, bad, st, irq_count - i0, nodrq));
+        lba_regs(lba + n - 1, "after it");
+    endtask
+    // WRITE MULTIPLE: the same blocks; an interrupt after each (the next block's DRQ, or done),
+    // and when the command ends, its data is on the card (every sector once)
+    task automatic write_multiple(input integer lba, input integer n, input integer bs);
+        reg [7:0] st;
+        integer s, j, k, m, once, blocks, i0;
+        integer w_prev [integer];
+        for (s = 0; s < n; s++) begin
+            expect_write_lba[blk(lba + s)] = lba + s;
+            w_prev[s] = written.exists(blk(lba + s)) ? written[blk(lba + s)] : 0;
+        end
+        blocks = 0;
+        i0 = irq_count;
+        ata_cmd(8'hc5, lba, n);
+        s = 0;
+        while (s < n) begin
+            m = (n - s < bs) ? n - s : bs;
+            wait_drq("write multiple");
+            for (j = 0; j < m; j++)
+                for (k = 0; k < 256; k++) outw(pattern(lba + s + j, k));
+            s += m;
+            blocks++;
+        end
+        wait_ready(st);
+        once = 0;
+        for (s = 0; s < n; s++)
+            if (written.exists(blk(lba + s)) && written[blk(lba + s)] == w_prev[s] + 1) once++;
+        check((st & 8'hC9) == 8'h40 && write_errors == 0 && once == n && !e_busy && irq_count - i0 == blocks,
+              $sformatf("WRITE MULTIPLE %0d: LBA %0d-%0d in %0d blocks (status %02x, %0d bytes wrong, %0d of %0d sectors written once, %0d interrupts, engine %s)",
+                        bs, lba, lba + n - 1, blocks, st, write_errors, once, n, irq_count - i0, e_busy ? "busy" : "idle"));
+        lba_regs(lba + n - 1, "after it");
+    endtask
+
     initial begin
         reg [7:0] v, sc, sn, cl, ch, st, er, hi, lo;
         reg [15:0] id [0:255];
@@ -565,7 +652,7 @@ module tb_ide #(
         check(id[1] == TOTAL / 1008 && id[3] == 16 && id[6] == 63 && id[5] == 512 &&
               id[54] == TOTAL / 1008 && id[55] == 16 && id[56] == 63 &&
               {id[58], id[57]} == (TOTAL / 1008) * 1008 &&
-              {id[61], id[60]} == TOTAL && id[27] == 16'h7A34 && id[47] == 16'h8001 &&
+              {id[61], id[60]} == TOTAL && id[27] == 16'h7A34 && id[47] == 16'h8010 && id[59] == 16'h0101 &&
               id[49][9] && (st & 8'hC9) == 8'h40,
               $sformatf("IDENTIFY: C %0d H %0d S %0d (current %0d/%0d/%0d, %0d), %0d sectors, model %04x, status %02x",
                         id[1], id[3], id[6], id[54], id[55], id[56], {id[58], id[57]},
@@ -685,6 +772,71 @@ module tb_ide #(
         read_chs(1, 15, 62, 4);
         read_chs(120, 15, 63, 2);
         write_chs(3, 2, 63, 3);
+        // Block mode: only 1, 2, 4, 8, 16 are taken; 16 shows in IDENTIFY word 59
+        set_multiple(3, 0);
+        set_multiple(32, 0);
+        set_multiple(16, 1);
+        outb(16'h1f6, 8'ha0);
+        outb(16'h1f7, 8'hec);
+        wait_drq("IDENTIFY");
+        for (k = 0; k < 256; k++) inw(id[k]);
+        wait_ready(st);
+        check(id[47] == 16'h8010 && id[59] == 16'h0110,
+              $sformatf("IDENTIFY: multiple %04x, the setting %04x", id[47], id[59]));
+        // 40 sectors: blocks of 16, 16, 8 out of one SD read
+        k = eng_reads; sum = eng_blocks;
+        read_multiple(40000, 40, 16);
+        check(FLT || (eng_reads - k == 1 && eng_blocks - sum == 40),
+              $sformatf("  %0d SD reads, %0d blocks", eng_reads - k, eng_blocks - sum));
+        read_multiple(41000, 16, 16);               // one whole block
+        read_multiple(41100, 5, 16);                // one short block
+        read_multiple(41200, 17, 16);               // a block and one sector
+        read_multiple(72, 16, 16);                  // across the extents (79 | 80) within a block
+        read_multiple(42000, 256, 16);              // count 0: 256 sectors, 16 blocks
+        // a failing SD block within a block: tried again from it
+        err_block = blk(43005);
+        read_multiple(43000, 16, 16);
+        check(err_block == -1, "  the SD error was met");
+        // READ SECTORS and WRITE SECTORS stay one sector a block
+        d = irq_count;
+        read_sectors(8'h20, 44000, 3);
+        check(irq_count - d == 3, $sformatf("  READ SECTORS with multiple 16: %0d interrupts for 3 sectors", irq_count - d));
+        d = irq_count;
+        write_sectors(44100, 3);
+        check(irq_count - d == 3, $sformatf("  WRITE SECTORS with multiple 16: %0d interrupts for 3 sectors", irq_count - d));
+        // writes: 16, 16, 8 in one SD write; a short block; a block and one sector; a slow card
+        // (the PC's block waits for its slots); across the extents; 256 sectors
+        k = eng_writes; sum = eng_wblocks;
+        write_multiple(45000, 40, 16);
+        check(eng_writes - k == 1 && eng_wblocks - sum == 40,
+              $sformatf("  %0d SD writes, %0d blocks", eng_writes - k, eng_wblocks - sum));
+        write_multiple(45100, 3, 16);
+        write_multiple(45200, 17, 16);
+        wr_busy = 4000;
+        write_multiple(45300, 32, 16);
+        wr_busy = 200;
+        write_multiple(8, 16, 16);                  // sectors 8..23, the first extent
+        write_multiple(70, 16, 16);                 // 70..85: across the extents within a block
+        write_multiple(46000, 256, 16);
+        // a failing SD block within a block of a write
+        err_block = blk(47009);
+        write_multiple(47000, 16, 16);
+        check(err_block == -1, "  the SD error was met");
+        // blocks of 4: 4, 4, 2 and 4, 4, 1
+        set_multiple(4, 1);
+        read_multiple(48000, 10, 4);
+        write_multiple(48100, 9, 4);
+        // the PC restarts (rtc_sync): the setting is 1 again
+        @(negedge clk) rtc_sync = 1'b1;
+        @(negedge clk) rtc_sync = 1'b0;
+        repeat (2000) @(posedge clk);
+        outb(16'h1f6, 8'ha0);
+        outb(16'h1f7, 8'hec);
+        wait_drq("IDENTIFY");
+        for (k = 0; k < 256; k++) inw(id[k]);
+        wait_ready(st);
+        check(id[59] == 16'h0101, $sformatf("after a PC restart: the setting %04x", id[59]));
+        read_multiple(48200, 3, 1);
         // a reset (pc_mgmt's, with the PC's) on the clock that starts a copy: pc_mgmt's ring
         // address stays 0 through it, as at power-up. The next read's copy must still be
         // checked (disk_sd checks a copy that moves to 0): with FAULT it is the wrong one, and
@@ -764,7 +916,7 @@ module tb_ide #(
         $finish;
     end
     initial begin
-        #400000000;
+        #1500000000;
         $fatal(1, "timeout");
     end
 endmodule
