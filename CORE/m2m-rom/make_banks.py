@@ -16,11 +16,13 @@ the records after the ROM image into the banks: a record whose address does
 not grow starts the next bank. Records at 0xA000 and above are variables.
 Anything else (the device window 0x8000-0x8FFF, a bank over 0x9FFF) is an
 error. The image always has CODE_BANKS * 4096 lines (zero words where nothing
-was assembled), the size of the block ROM behind the window.
+was assembled), the size of the block ROM behind the window: z486 has 4 banks
+(qnice.vhd takes M2M$CODE_BANK's low two bits), 8 tiles of block RAM instead
+of Megamiga's 8 banks' 16 (the MT32 branch: the MT-32's PCM ROM needed them).
 """
 import sys
 
-CODE_BANKS = 8
+CODE_BANKS = 4
 BANK_WORDS = 4096
 WIN = 0x9000
 VARS = 0xA000

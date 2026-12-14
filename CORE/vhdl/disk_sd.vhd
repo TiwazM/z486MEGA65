@@ -982,8 +982,10 @@ begin
       variable v_w    : unsigned(10 downto 0);
       variable v_j    : unsigned(31 downto 0);
       variable v_off  : unsigned(31 downto 0);
-      variable v_n    : unsigned(31 downto 0);
+      variable v_n    : unsigned(8 downto 0);
       variable v_lim  : unsigned(31 downto 0);
+      variable v_k    : unsigned(31 downto 0);
+      variable v_t    : unsigned(23 downto 0);
       variable v_slot : std_logic;
    begin
       if rising_edge(qnice_clk_i) then
@@ -1127,24 +1129,32 @@ begin
             -- the SD block, and a read's run: what the PC will read (pc_mgmt says it for the hard
             -- disk; a floppy: a track), within the extent and the file
             when F_CALC =>
-               v_off := x_lba - shift_left(ci, x_shift);
-               x_blk <= base(x_drv) + shift_left(p_clus, x_shift) + v_off;
+               -- ci is x_lba / 2^x_shift (F_STOP; x_lba and x_shift stay until here), so the
+               -- sector's place in its cluster is x_lba's low x_shift bits, and the cluster's
+               -- first block has those bits zero: an OR instead of an add
+               v_off := x_lba and not shift_left(unsigned'(x"FFFFFFFF"), x_shift);
+               x_blk <= base(x_drv) + (shift_left(p_clus, x_shift) or v_off);
+               -- the run: at most 511 sectors (x_cnt), so a limit of 512 or more never cuts it
                if x_cnt = 0 and x_wr = '1' then
-                  v_n := to_unsigned(1, 32);         -- a floppy's write: one sector
+                  v_n := to_unsigned(1, 9);          -- a floppy's write: one sector
                elsif x_cnt = 0 then
-                  v_n := to_unsigned(C_FDD_RUN, 32);
+                  v_n := to_unsigned(C_FDD_RUN, 9);
                else
-                  v_n := resize(x_cnt, 32);
+                  v_n := x_cnt;
                end if;
-               v_lim := shift_left(cum + e_len - ci, x_shift) - v_off;
-               if v_lim < v_n then
-                  v_n := v_lim;
+               -- what is left of the extent: (its clusters from ci) * 2^x_shift - v_off sectors;
+               -- 512 clusters or more never cut the run, fewer fit 24 bits shifted (a FAT32 file
+               -- has fewer than 2^23 sectors, so the product never passes 32 bits either)
+               v_k := cum + e_len - ci;
+               v_t := shift_left(resize(v_k(8 downto 0), 24), x_shift) - resize(v_off(14 downto 0), 24);
+               if v_k(31 downto 9) = 0 and v_t(23 downto 9) = 0 and v_t(8 downto 0) < v_n then
+                  v_n := v_t(8 downto 0);
                end if;
                v_lim := sects(x_drv) - x_lba;
-               if v_lim < v_n then
-                  v_n := v_lim;
+               if v_lim(31 downto 9) = 0 and v_lim(8 downto 0) < v_n then
+                  v_n := v_lim(8 downto 0);
                end if;
-               x_n <= v_n;
+               x_n <= resize(v_n, 32);
                st  <= F_GO;
 
             when F_GO =>

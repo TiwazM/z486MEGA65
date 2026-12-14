@@ -243,9 +243,9 @@ constant OPTM_S_SAVING     : string := "<Saving>";
 --    47    ----
 --    48    Off                   (default)
 --    49    VGA monitor           C_MENU_CRT_VGA: medium scanlines on the PC's 400 lines, soft
---                                beam, the 1084's mask, glow, CRT colours
+--                                beam, the 1084's mask, CRT colours
 --    50    TV (200 lines)        C_MENU_CRT_TV: 200 scanlines (a pair of the VGA's lines each,
---                                the strong profile), soft beam, the 1084's mask, glow, CRT
+--                                the strong profile), soft beam, the 1084's mask, CRT
 --                                colours
 --    51    Trinitron             C_MENU_CRT_TRIN: a late-90s monitor, crisp: light scanlines,
 --                                the aperture grille, CRT colours, no soft beam or glow
@@ -291,20 +291,22 @@ constant OPTM_S_SAVING     : string := "<Saving>";
 --                                line at OPTM_DX - 2 = 22 characters: the names stay short)
 --    83    Sound cards           headline
 --    84    ----
---    85    SB16                  C_MENU_SND_SB: the Sound Blaster 16 alone (nothing at 240h)
---    86    GUS                   C_MENU_SND_GUS: the Gravis Ultrasound alone: nothing answers
---                                at 220-22F (z486_sources.py sb_enable); AdLib's OPL3 at 388
---                                and the CD audio stay, through the SB16 mixer's last levels
---    87    SB16 + GUS            (default) both: the GUS at 240h (gus.sv; DMA 3, its IRQ where
---                                its latch says, 11 at power-up), the SB16 at 220h
+--    85    SB16                  C_MENU_SND_SB: the Sound Blaster 16 alone: no MT-32 (its
+--                                ROMs are not loaded; MIDI at 330h goes nowhere)
+--    86    MT-32                 C_MENU_SND_MT32: the Roland MT-32 alone: nothing answers at
+--                                220-22F (z486_sources.py sb_enable); AdLib's OPL3 at 388 and
+--                                the CD audio stay, through the SB16 mixer's last levels
+--    87    SB16 + MT-32          (default) both: the MT-32 behind the MPU-401 at 330h
+--                                (mt32_z486.sv; its ROMs /z486/mt32ctrl.rom and mt32pcm.rom),
+--                                the SB16 at 220h
 --    88    ----
---    89    GUS volume            headline: the Gravis Ultrasound's level in the output
---                                (z486_mega65.sv gus_vol; it is added after the SB16 mixer,
---                                which leaves it alone, so its full scale is the output's)
+--    89    MT-32 volume          headline: the MT-32's level in the output (z486_mega65.sv
+--                                mt32_vol; it is added after the SB16 mixer, which leaves it
+--                                alone, so its full scale is the output's)
 --    90    ----
---    91    Full                  C_MENU_GUSV_FULL: as a card's own line out (0 dB)
+--    91    Full                  C_MENU_MT32V_FULL: as the box's own line out (0 dB)
 --    92    -6 dB                 (default)
---    93    -12 dB                C_MENU_GUSV_12
+--    93    -12 dB                C_MENU_MT32V_12
 --    94    ----
 --    95    Back to main menu
 --    96  Network card            C_MENU_NET (default off): the NE2000 at 300h, IRQ 10
@@ -418,10 +420,10 @@ constant OPTM_ITEMS        : string :=
    " Sound cards\n"           &
    "\n"                       &
    " SB16\n"                  &
-   " GUS\n"                   &
-   " SB16 + GUS\n"            &
+   " MT-32\n"                 &
+   " SB16 + MT-32\n"          &
    "\n"                       &
-   " GUS volume\n"            &
+   " MT-32 volume\n"          &
    "\n"                       &
    " Full\n"                  &
    " -6 dB\n"                 &
@@ -451,7 +453,7 @@ constant OPTM_G_SPEED      : integer := 12;
 constant OPTM_G_BOOT       : integer := 13;
 constant OPTM_G_SNDCARD    : integer := 14;
 constant OPTM_G_CRT        : integer := 17;
-constant OPTM_G_GUSVOL     : integer := 18;
+constant OPTM_G_MT32VOL    : integer := 18;
 constant OPTM_G_JOYT       : integer := 19;
 constant OPTM_G_NET        : integer := 20;
 constant OPTM_G_JOYA       : integer := 21;
@@ -546,14 +548,14 @@ constant OPTM_GROUPS       : OPTM_GTYPE := ( OPTM_G_TEXT + OPTM_G_HEADLINE,     
                                              OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 83 Sound cards
                                              OPTM_G_LINE,                              -- 84
                                              OPTM_G_SNDCARD,                           -- 85 SB16
-                                             OPTM_G_SNDCARD,                           -- 86 GUS
-                                             OPTM_G_SNDCARD + OPTM_G_STDSEL,           -- 87 SB16 + GUS
+                                             OPTM_G_SNDCARD,                           -- 86 MT-32
+                                             OPTM_G_SNDCARD + OPTM_G_STDSEL,           -- 87 SB16 + MT-32
                                              OPTM_G_LINE,                              -- 88
-                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 89 GUS volume
+                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 89 MT-32 volume
                                              OPTM_G_LINE,                              -- 90
-                                             OPTM_G_GUSVOL,                            -- 91 Full
-                                             OPTM_G_GUSVOL + OPTM_G_STDSEL,            -- 92 -6 dB
-                                             OPTM_G_GUSVOL,                            -- 93 -12 dB
+                                             OPTM_G_MT32VOL,                           -- 91 Full
+                                             OPTM_G_MT32VOL + OPTM_G_STDSEL,           -- 92 -6 dB
+                                             OPTM_G_MT32VOL,                           -- 93 -12 dB
                                              OPTM_G_LINE,                              -- 94
                                              OPTM_G_CLOSE + OPTM_G_SUBMENU,            -- 95 Back
                                              OPTM_G_NET + OPTM_G_SINGLESEL,            -- 96 Network card

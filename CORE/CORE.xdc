@@ -44,6 +44,19 @@ set_max_delay -datapath_only 20.000 -from [get_clocks main_clk] -to [get_clocks 
 set_max_delay -datapath_only 15.000 -from [get_clocks main_clk]  -to [get_clocks pc_audio_clk]
 set_max_delay -datapath_only 15.000 -from [get_clocks pc_audio_clk] -to [get_clocks main_clk]
 
+## The Roland MT-32's CPU and board (CORE/sv/mt32_z486.sv), 47.143 MHz: the same MMCM, no useful
+## common period with main_clk or pc_audio_clk (its LA32 and reverb run on pc_audio_clk). Every
+## crossing is built async-safe (Rollin' Llama's mt32_xing, mt32_fetch and mt32_la32: gray FIFO
+## pointers, toggles, 2FF synchronizers; mt32_z486's own toggles and synchronizers; cdc_stable
+## to QNICE): bound them to one destination period (max_delay, not false_path, so a gray FIFO's
+## data arrives within a read clock).
+create_generated_clock -name mt32_clk [get_pins CORE/clk_gen/i_clk_main/CLKOUT3]
+set_max_delay -datapath_only 20.000 -from [get_clocks mt32_clk]     -to [get_clocks pc_audio_clk]
+set_max_delay -datapath_only 20.000 -from [get_clocks pc_audio_clk] -to [get_clocks mt32_clk]
+set_max_delay -datapath_only 15.000 -from [get_clocks mt32_clk]     -to [get_clocks main_clk]
+set_max_delay -datapath_only 15.000 -from [get_clocks main_clk]     -to [get_clocks mt32_clk]
+set_max_delay -datapath_only 20.000 -from [get_clocks mt32_clk]     -to [get_clocks qnice_clk]
+
 ## M2M-UPSTREAM rtg-framebuffer (Megamiga's rule for its RTG registers): z486's SVGA framebuffer
 ## descriptor (z486_mega65.sv, main clock) drives ascal's framebuffer-mode inputs, which ascal
 ## samples in its Avalon (hr_clk) and output (hdmi_clk) domains. The descriptor only changes on
