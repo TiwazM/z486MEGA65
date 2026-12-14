@@ -117,12 +117,12 @@ architecture synthesis of pc_mouse is
    signal btn        : std_logic_vector(2 downto 0);                -- PS/2 order: middle, right, left
    signal btn_sent   : std_logic_vector(2 downto 0) := (others => '0');
 
-   -- the byte queue to ps2_device
-   type t_queue is array (0 to 7) of std_logic_vector(7 downto 0);
-   signal q          : t_queue := (others => (others => '0'));
-   signal q_wr       : unsigned(2 downto 0) := (others => '0');
-   signal q_rd       : unsigned(2 downto 0) := (others => '0');
-   signal q_cnt      : unsigned(3 downto 0) := (others => '0');
+   -- the bytes to ps2_device: one answer or packet at a time (a command drops what is left of
+   -- the one before, a packet waits until nothing is left), at most 4 bytes, sent in order
+   type t_bytes is array (0 to 3) of std_logic_vector(7 downto 0);
+   signal ev         : t_bytes := (others => (others => '0'));
+   signal ev_n       : unsigned(2 downto 0) := (others => '0');     -- its bytes
+   signal ev_i       : unsigned(2 downto 0) := (others => '0');     -- the next one to go
    signal last_tx    : std_logic_vector(7 downto 0) := x"00";
 
    -- the mouse as the PC set it up
@@ -179,8 +179,6 @@ architecture synthesis of pc_mouse is
    signal held5      : std_logic := '0';
    signal both_ms    : natural range 0 to 2000 := 0;
 
-   type t_bytes is array (0 to 3) of std_logic_vector(7 downto 0);
-
    -- +1 / -1 / 0 for a Gray-code step from p to n (00 -> 01 -> 11 -> 10 -> 00 counts up)
    function step(p, n : std_logic_vector(1 downto 0)) return integer is
    begin
@@ -236,8 +234,8 @@ architecture synthesis of pc_mouse is
 
 begin
 
-   tx_valid_o <= '1' when q_cnt /= 0 else '0';
-   tx_data_o  <= q(to_integer(q_rd));
+   tx_valid_o <= '1' when ev_i /= ev_n else '0';
+   tx_data_o  <= ev(to_integer(ev_i(1 downto 0)));
 
    -- middle: an Amiga mouse's pin 5; right: F13, a 1351's pin 1, or an Amiga mouse's pin 9
    btn     <= ((not c1351 and held5) or ext_btn_i(2)) &
@@ -467,12 +465,10 @@ begin
       variable v_b     : t_bytes;
       variable v_n     : natural range 0 to 4;
       variable v_flush : boolean;
-      variable v_pop   : boolean;
       variable v_h     : std_logic_vector(1 downto 0);
       variable v_v     : std_logic_vector(1 downto 0);
       variable v_x     : signed(9 downto 0);
       variable v_y     : signed(9 downto 0);
-      variable v_qbase : unsigned(2 downto 0);
       variable v_defaults : boolean;
 
       procedure add(b : std_logic_vector(7 downto 0)) is
@@ -498,9 +494,9 @@ begin
 
    begin
       if rising_edge(clk_i) then
+         v_b        := (others => x"00");
          v_n        := 0;
          v_flush    := false;
-         v_pop      := false;
          v_defaults := false;
 
          -- The port: count the quadrature steps (MegaMac's directions; y turned to count up)
@@ -549,10 +545,9 @@ begin
          end if;
 
          -- The device took a byte
-         if q_cnt /= 0 and tx_ready_i = '1' then
-            last_tx <= q(to_integer(q_rd));
-            q_rd    <= q_rd + 1;
-            v_pop   := true;
+         if ev_i /= ev_n and tx_ready_i = '1' then
+            last_tx <= ev(to_integer(ev_i(1 downto 0)));
+            ev_i    <= ev_i + 1;
          end if;
 
          if rx_valid_i = '1' then
@@ -636,7 +631,7 @@ begin
                v_y     := (others => '0');
             end if;
 
-         elsif enabled = '1' and remote = '0' and wrap = '0' and q_cnt = 0 and since >= period and
+         elsif enabled = '1' and remote = '0' and wrap = '0' and ev_i = ev_n and since >= period and
                quiet = 0 and
                (v_x /= 0 or v_y /= 0 or btn /= btn_sent) then
             -- A packet at the sample rate, when there is news
@@ -647,39 +642,16 @@ begin
          acc_x <= v_x;
          acc_y <= v_y;
 
-         -- Into the queue (a command first empties it; a byte the device took this cycle went)
-         if v_flush then
-            if v_pop then
-               v_qbase := q_rd + 1;
-            else
-               v_qbase := q_rd;
-            end if;
-            for i in 0 to 3 loop
-               if i < v_n then
-                  q(to_integer(v_qbase + i)) <= v_b(i);
-               end if;
-            end loop;
-            q_rd  <= v_qbase;
-            q_wr  <= v_qbase + v_n;
-            q_cnt <= to_unsigned(v_n, 4);
-         else
-            for i in 0 to 3 loop
-               if i < v_n then
-                  q(to_integer(q_wr + i)) <= v_b(i);
-               end if;
-            end loop;
-            q_wr <= q_wr + v_n;
-            if v_pop then
-               q_cnt <= q_cnt + v_n - 1;
-            else
-               q_cnt <= q_cnt + v_n;
-            end if;
+         -- The answer or packet (a command drops the rest of the one before)
+         if v_flush or v_n /= 0 then
+            ev   <= v_b;
+            ev_n <= to_unsigned(v_n, 3);
+            ev_i <= (others => '0');
          end if;
 
          if rst_i = '1' then
-            q_wr     <= (others => '0');
-            q_rd     <= (others => '0');
-            q_cnt    <= (others => '0');
+            ev_n     <= (others => '0');
+            ev_i     <= (others => '0');
             enabled  <= '0';
             remote   <= '0';
             wrap     <= '0';
