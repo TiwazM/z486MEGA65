@@ -5,7 +5,7 @@ A port of [z486_MiSTer](https://github.com/nand2mario/z486_MiSTer), nand2mario's
 to the MEGA65 R6.
 
 It runs at 66 MHz, boots DOS, Windows 3.11 to 98, OS/2 Warp 4 and Linux, and
-plays games from the CD era. The current version is **v0.4.1** (see
+plays games from the CD era. The current version is **v0.5** (see
 [Releases](https://github.com/TiwazM/z486MEGA65/releases)).
 
 ## Features
@@ -24,6 +24,11 @@ plays games from the CD era. The current version is **v0.4.1** (see
   High Color (32K and 64K colours) up to 1024x768 and True Color up to 800x600,
   through a HiColor DAC as Tseng's BIOS expects it, so the VESA modes report
   correctly
+- With its BIOS on the SD card, a Tseng ET4000/W32i (rev B, 2 MB, ICS5301
+  GENDAC) instead of the ET4000AX: the same modes, plus its hardware cursor
+  (no flickering mouse pointer), its accelerator and its linear window.
+  Windows 95, Windows 98 and OS/2 drive it with their own W32 drivers (see
+  [Getting started](#getting-started))
 - HDMI out at 720p, 480p, 800x600, 1024x768, 1280x960 (4:3), 1280x1024 (5:4),
   or the PC's own native resolution (with "Refresh: Original (VGA)", DOS text and 320x200 at 70 Hz,
   as a VGA card sends them)
@@ -52,7 +57,7 @@ plays games from the CD era. The current version is **v0.4.1** (see
 
 **Disks**
 - IDE hard disk from an image file on the SD card (DOS reads it at about
-  11 MB/s)
+  10 MB/s)
 - Floppy drives A: and B: from image files, swapped from the menu
 - ATAPI CD-ROM drive:
   - ISO images, raw BIN images, and BIN/CUE discs, including multiple files,
@@ -80,8 +85,8 @@ plays games from the CD era. The current version is **v0.4.1** (see
 **Core**
 - Menu on HELP: floppies, internal drive, hard disk, CD-ROM, real floppy
   speed, boot order, HDMI mode, filter, CRT, refresh (HDMI or VGA),
-  joystick, reset; settings are saved to the SD card, the hard disk mounted
-  last too
+  joystick, sound cards, network card, ET4000/W32i, reset; settings are saved
+  to the SD card, the hard disk mounted last too
 - `<SD card info>` in the file browser, under each card on the list of the
   cards: each card's bus (native 4-bit, or the slower SPI mode) and its errors
 - Boot order: floppy then hard disk (the default), CD-ROM then hard disk (a
@@ -112,22 +117,28 @@ plays games from the CD era. The current version is **v0.4.1** (see
 ## Tested
 
 On an R6: MS-DOS, FreeDOS, Windows 3.11 (SVGA up to 1024x768 in 256 colours
-and 800x600 in 16, Media Player CD audio), Windows 95 (High Color, its own
-CD-ROM driver: AutoRun, CD Player, AVIs from the CD), Windows 98 SE (installed
-from its CD), OS/2 Warp 4 (4.52, installed from its CD, its desktop at 1024x768
-in 256 colours with its ET4000 driver, in 65536 with the Generic VESA GRADD),
+and 800x600 in 16, Media Player CD audio), Windows 95 (High Color, on the W32i
+with its W32 driver, the hardware cursor and the accelerator; its own CD-ROM
+driver: AutoRun, CD Player, AVIs from the CD), Windows 98 SE (installed from its
+CD; on the W32i its W32 driver at 1024x768 in High Color, with the hardware
+cursor and the accelerator; the network card), OS/2 Warp 4 (4.52, installed
+from its CD, its desktop at 1024x768 in 256 colours with its W32 driver on the
+W32i, hardware cursor and accelerator included, or with its ET4000 driver; in
+65536 with the Generic VESA GRADD),
 Linux (TinyCore with CorePlus, Damn Small Linux installed onto the hard disk),
 DOOM, SimCity 2000, Wing Commander III, King's Quest VI, Phantasmagoria, The
 7th Guest, Ultima Underworld 1 and 2, Day of the Tentacle (CD talkie), The
 Secret of Monkey Island (CD, with its CD music), Gabriel Knight (CD), Jazz
-Jackrabbit, TIE Fighter, and Quake (slowly: 8.0 fps in
+Jackrabbit, TIE Fighter, The 11th Hour (on the W32i, see Known limits), and
+Quake (slowly: 8.1 fps in
 `timedemo demo1` and `demo2`, its CD music playing from a BIN/CUE while it
-loads from the hard disk; 486Quake, a build tuned for 486s, 8.5 fps at 64 MHz).
+loads from the hard disk; 486Quake, a build tuned for 486s, 9 fps).
 On the Gravis Ultrasound: Second Reality, DOOM, Wing Commander III, Gabriel
 Knight (music and speech), TIE Fighter, XTC-Play and Open Cubic Player in DOS,
 MOD4WIN in Windows 95.
-Benchmarks: Chris's 3D Benchmark 43.3 (25.9 fps), SpeedSys 4.78 (CPU 23.19,
-hard drive 2059, linear read 11.5 MB/s), PC Player Benchmark 13.7 fps, Superscape 49.5 fps.
+Benchmarks: Chris's 3D Benchmark 43.3 (25.9 fps), SpeedSys 4.78 (CPU 24.10,
+linear read 10.4 MB/s), Dr. Hardware's Softstones 10,070, PC Player Benchmark
+13.7 fps, Superscape 49.5 fps.
 
 Ultima Underworld 2 wants its Sound Blaster Pro option with a Pro in
 `BLASTER` (`SET BLASTER=A220 I5 D1 T4` before it starts): with its Sound
@@ -173,6 +184,7 @@ boot menu. Its "fb" entries need a linear framebuffer (see Known limits). Its X
 ```
 /z486/boot0.rom    the system BIOS
 /z486/boot1.rom    the VGA BIOS
+/z486/w32i.rom     optional: the ET4000/W32i's VGA BIOS (see below)
 /z486/floppy.img   optional: drive A: at start-up (a raw floppy image)
 /z486/hdd.img      optional: the hard disk at start-up (a raw disk image), until
                    the menu mounts another one: the core remembers that one
@@ -188,6 +200,18 @@ BIOS, which matches the core's ET4000 and is Tseng's code: neither is part of
 this repository. The firmware takes them from the card the settings file is on;
 without one, from the external microSD slot if it has a card, else from the
 internal SD card.
+
+`w32i.rom` makes the VGA a Tseng ET4000/W32i. It is the W32i's BIOS (AXIS,
+32 KB) as 86Box uses it: `video/et4000w32/ET4KW32I.VBI` from
+[86Box's ROM set](https://github.com/86Box/roms), copied to the card as
+`/z486/w32i.rom`. It is not part of this repository either. The menu's
+"ET4000/W32i" (on by default) chooses the VGA BIOS when the core starts: on,
+with the file on the card, the PC has the W32i; off, or without the file, the
+ET4000AX with `boot1.rom`, as before (the menu line can stay on: it only
+counts when the file is there). A change counts from the core's next start
+(power the MEGA65 off and on, or load the core again). The firmware patches
+the file as it loads it, so its 1024x768 High Color modes (VESA 116h and 117h)
+work.
 
 For an empty hard disk, make a 2 GB file of zeros and copy it to the card as
 `/z486/hdd.img`. On Windows, in PowerShell:
@@ -383,10 +407,15 @@ its frames to the network; here the core does that itself.
   mouse is moving: load the mouse driver again (`ctmouse`).
 - The internal drive only reads and formats 512-byte sectors (no
   copy-protected disks).
-- The ET4000 has no linear framebuffer (the W32's linear window). Games that
-  bring SciTech's UniVBE engine take it for an ET4000/W32 and can show a black
-  screen while they run (The Eleventh Hour, with sound), and Linux's VESA
-  framebuffer (`vga=791` and the like) stops with "undefined mode number".
+- The Eleventh Hour (SciTech's UniVBE built in) gets no linear framebuffer
+  from UniVBE, on the ET4000AX or the W32i, and then draws through UniVBE's
+  virtual buffer. With the game's `hardwarebuffer YES` that ends in a black
+  screen while the sound plays. On the W32i, set `hardwarebuffer NO` in its
+  `GROOVIE2.INI` and the game runs; in 16-bit colour set `interlacedVideo YES`
+  too, or the sound crackles while the CPU copies the frames.
+- Linux's VESA framebuffer (`vga=791` and the like) stops with "undefined mode
+  number" on the ET4000AX, whose BIOS offers no linear modes. Not tried with
+  the W32i.
 - OS/2's display drivers for the W32i: its "Tseng Laboratories ET4000/W32,
   /W32i, /W32p" driver runs the desktop with the W32i's hardware pointer and
   accelerator (640x480 and 1024x768 in 256 colours tried; the 65536 and 16.7
@@ -401,8 +430,15 @@ its frames to the network; here the core does that itself.
   values after it, with their `*` comment lines) and change the chain count
   above it from 8 to 7 first, and keep that file when the installer offers to
   overwrite it.
-- Windows draws the mouse pointer itself (the ET4000AX has no hardware
-  cursor), so it can flicker when the picture under it changes.
+- On the ET4000AX, Windows draws the mouse pointer itself (the AX has no
+  hardware cursor), so it can flicker when the picture under it changes. The
+  W32i's drivers use its hardware cursor.
+- Windows 95 and 98 don't find the W32i by themselves (an ISA card without
+  Plug and Play), not even with Add New Hardware: pick Tseng Labs' ET4000/W32
+  driver by hand in Display's settings (the adapter, Change, show all
+  hardware).
+- In the W32i's 1024x768 High Color modes its BIOS doubles the horizontal
+  timing, so the PC's own frame rate is about 30 Hz there. HDMI keeps its rate.
 - The Gravis Ultrasound has 512 KB of sample memory (a classic card takes up
   to 1 MB). Module players fit a song's samples into it: on the biggest songs
   they store some samples at lower quality (XTC-Play and Open Cubic Player mark
@@ -422,11 +458,16 @@ its frames to the network; here the core does that itself.
 - The MEGA65's own software can leave the SD cards in SPI mode before the core
   starts: the back card when the internal slot is empty, both cards after
   MEGAFLASH has read them. A card stays in SPI mode until it loses power, and
-  the PC's hard disk then reads at about 2.7 MB/s instead of 11.5 (SpeedSys's
+  the PC's hard disk then reads at about 2.7 MB/s instead of 10.4 (SpeedSys's
   linear read). `<SD card info>` shows it ("SPI
   25 MHz", "re-insert for native"). Take the card out and put it back in: it
   comes back native at once, also at a DOS prompt with the PC running from it
   (not while it writes).
+- Remote control (`tools/qmon.py mount`): a path the firmware refuses leaves
+  the card in its root folder. If the menu's file browser was last open in
+  another folder, picking a file there then stops the menu with "File selected
+  in the browser not found" (the PC keeps running; a long press on reset, or
+  loading the core again, brings the menu back).
 
 ## Documentation
 
@@ -454,6 +495,12 @@ its frames to the network; here the core does that itself.
 - The NE2000: georgemog's port for ao486 on MiSTer (`CORE/sv/ne2000/`) of
   apolkosnik's RTL8019AS model from the Minimig-AGA Ethernet work; the
   Ethernet MAC from Megamiga, its RMII sampling after the MEGA65 core's.
+- The ET4000/W32i (`CORE/sv/w32/`): its behaviour after 86Box's
+  `vid_et4000w32.c` and `vid_ramdac_sdac.c` (Sarah Walker, Miran Grca and the
+  86Box team, GPL version 2 or later), reimplemented.
+- Phoenix42: the function keys with MEGA and Shift, the scaler's read fix,
+  remote control over the serial port (`tools/qmon.py`), the chain-4 banks that
+  let OS/2 find 2 MB, and the OS/2 disk analysis behind the disk timing.
 
 ## Licence
 

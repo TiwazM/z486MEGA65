@@ -328,6 +328,15 @@ drive speed **2059.31**, against v022n's 8,917, 9,549, 0.36 ms and 1902.18 under
 Under MS-DOS 6.22 the reads were about the same, so its slower random access (0.45 ms) is the likely
 reason for that run's lower index (1564.64).
 
+v0.5 (2026-12-14) is v042w10, a fresh `impl strong` of fpu 7b5495b's hardware: the ET4000/W32i
+(hardware cursor, accelerator, linear window, ICS5301 GENDAC), the x87 and divide changes, the
+timed CPU reset release and the chain-4 banks that let OS/2 find 2 MB. main_clk +0.300 ns
+(0.000 at the implementation target), hdmi_clk +0.453 ns, qnice_clk +0.235 ns, hold +0.059 ns;
+94.6K LUTs (70.7 %), 89.66 % slices, block RAM 340.5/364; reset release (`tools/reset_check.tcl`)
+recovery +5.42 ns, removal +1.77 ns. The `.cor` flashed with MEGAFLASH starts from flash; with
+`/z486/w32i.rom` renamed on the card and the menu's "ET4000/W32i" still on, the PC comes up with
+the ET4000AX and boots DOS. Released as v0.5.
+
 ## Builds
 
 The whole core at **64 MHz** with the disks (floppies A: and B:, the IDE hard
