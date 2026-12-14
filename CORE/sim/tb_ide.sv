@@ -652,7 +652,7 @@ module tb_ide #(
         check(id[1] == TOTAL / 1008 && id[3] == 16 && id[6] == 63 && id[5] == 512 &&
               id[54] == TOTAL / 1008 && id[55] == 16 && id[56] == 63 &&
               {id[58], id[57]} == (TOTAL / 1008) * 1008 &&
-              {id[61], id[60]} == TOTAL && id[27] == 16'h7A34 && id[47] == 16'h8010 && id[59] == 16'h0101 &&
+              {id[61], id[60]} == TOTAL && id[27] == 16'h7A34 && id[47] == 16'h8010 && id[59] == 16'h0110 &&
               id[49][9] && (st & 8'hC9) == 8'h40,
               $sformatf("IDENTIFY: C %0d H %0d S %0d (current %0d/%0d/%0d, %0d), %0d sectors, model %04x, status %02x",
                         id[1], id[3], id[6], id[54], id[55], id[56], {id[58], id[57]},
@@ -772,7 +772,30 @@ module tb_ide #(
         read_chs(1, 15, 62, 4);
         read_chs(120, 15, 63, 2);
         write_chs(3, 2, 63, 3);
-        // Block mode: only 1, 2, 4, 8, 16 are taken; 16 shows in IDENTIFY word 59
+        // Block mode: 16 sectors a block is the default. SET MULTIPLE 1 was sent above; a PC
+        // restart (rtc_sync) brings the default back, and READ/WRITE MULTIPLE go by it without
+        // a SET MULTIPLE MODE
+        @(negedge clk) rtc_sync = 1'b1;
+        @(negedge clk) rtc_sync = 1'b0;
+        repeat (2000) @(posedge clk);
+        outb(16'h1f6, 8'ha0);
+        outb(16'h1f7, 8'hec);
+        wait_drq("IDENTIFY");
+        for (k = 0; k < 256; k++) inw(id[k]);
+        wait_ready(st);
+        check(id[59] == 16'h0110, $sformatf("IDENTIFY, the default: the setting %04x", id[59]));
+        read_multiple(39000, 20, 16);
+        write_multiple(39100, 20, 16);
+        // one sector a block shows in IDENTIFY word 59
+        set_multiple(1, 1);
+        outb(16'h1f6, 8'ha0);
+        outb(16'h1f7, 8'hec);
+        wait_drq("IDENTIFY");
+        for (k = 0; k < 256; k++) inw(id[k]);
+        wait_ready(st);
+        check(id[59] == 16'h0101, $sformatf("IDENTIFY after SET MULTIPLE 1: the setting %04x", id[59]));
+        read_multiple(39200, 3, 1);
+        // only 1, 2, 4, 8, 16 are taken; 16 shows in IDENTIFY word 59
         set_multiple(3, 0);
         set_multiple(32, 0);
         set_multiple(16, 1);
@@ -826,7 +849,7 @@ module tb_ide #(
         set_multiple(4, 1);
         read_multiple(48000, 10, 4);
         write_multiple(48100, 9, 4);
-        // the PC restarts (rtc_sync): the setting is 1 again
+        // the PC restarts (rtc_sync): the setting is the default again, 16
         @(negedge clk) rtc_sync = 1'b1;
         @(negedge clk) rtc_sync = 1'b0;
         repeat (2000) @(posedge clk);
@@ -835,8 +858,8 @@ module tb_ide #(
         wait_drq("IDENTIFY");
         for (k = 0; k < 256; k++) inw(id[k]);
         wait_ready(st);
-        check(id[59] == 16'h0101, $sformatf("after a PC restart: the setting %04x", id[59]));
-        read_multiple(48200, 3, 1);
+        check(id[59] == 16'h0110, $sformatf("after a PC restart: the setting %04x", id[59]));
+        read_multiple(48200, 20, 16);
         // a reset (pc_mgmt's, with the PC's) on the clock that starts a copy: pc_mgmt's ring
         // address stays 0 through it, as at power-up. The next read's copy must still be
         // checked (disk_sd checks a copy that moves to 0): with FAULT it is the wrong one, and

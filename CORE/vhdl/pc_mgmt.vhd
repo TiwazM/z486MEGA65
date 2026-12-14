@@ -441,8 +441,10 @@ architecture synthesis of pc_mgmt is
    signal i_lo        : std_logic_vector(7 downto 0) := (others => '0');
    -- block mode: the sectors per block of READ/WRITE MULTIPLE (SET MULTIPLE MODE: 1, 2, 4, 8,
    -- 16), this command's (1 for READ/WRITE SECTORS), the current block's (the last block: what
-   -- is left) and how many of them are done; S_HR_SKIP's words to go
-   signal m_blk       : unsigned(4 downto 0) := "00001";
+   -- is left) and how many of them are done; S_HR_SKIP's words to go.
+   -- The default is 16, as IDENTIFY word 59 says: OS/2's IBM1S506 sends no SET MULTIPLE MODE,
+   -- it takes the setting the drive reports (QEMU's drives start with 16 as well).
+   signal m_blk       : unsigned(4 downto 0) := "10000";
    signal i_bs        : unsigned(4 downto 0) := "00001";
    signal i_bt        : unsigned(4 downto 0) := "00001";
    signal i_bk        : unsigned(4 downto 0) := "00000";
@@ -799,7 +801,7 @@ begin
                   h_present <= m_dst(119);
                   h_total   <= unsigned(m_dst(117 downto 86));
                   i_act     <= '0';
-                  m_blk     <= "00001";
+                  m_blk     <= "10000";
                   state     <= S_HDD_MNT;
                elsif ide_request_i = "110" then
                   i_act  <= '0';
@@ -1584,7 +1586,7 @@ begin
 
          if rtc_sync_i = '1' then
             rtc_now <= '1';
-            m_blk   <= "00001";                      -- the PC restarts: the drive's default
+            m_blk   <= "10000";                      -- the PC restarts: the drive's default
          end if;
 
          if rst_i = '1' then
@@ -1596,7 +1598,7 @@ begin
             h_present <= '0';
             h_gen     <= (others => '0');
             i_act     <= '0';
-            m_blk     <= "00001";
+            m_blk     <= "10000";
             rtc_again <= '1';
          end if;
       end if;
