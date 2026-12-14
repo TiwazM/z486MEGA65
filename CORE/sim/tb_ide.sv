@@ -42,7 +42,10 @@ module tb_ide #(
     parameter int CARD1 = 1,
     // pc_mgmt's hr_gap_i: the least time from ide.v's request (a command, or the PC's read of a
     // block's last word) to a read sector's DRQ and interrupt, in 32 clocks (issue 7; 0: none)
-    parameter int GAP = 29
+    parameter int GAP = 29,
+    // RAND: so many commands of a random mix at the end (SEED), 0: none
+    parameter int RAND = 0,
+    parameter int SEED = 4711
 );
     // a copy may fail (FAULT, or two wrong bits from ECC2): the SD read counts then differ
     localparam bit FLT = FAULT != 0 || ECC2 != 0;
@@ -934,12 +937,36 @@ module tb_ide #(
             check({yr, mo, dy, hr, mi} == {8'h26, 8'h11, 8'h06, 8'h23, 8'h59},
                   $sformatf("  after a PC restart (rtc_sync): 20%02x-%02x-%02x %02x:%02x", yr, mo, dy, hr, mi));
         end
+        // a random mix, as an operating system sends it: READ/WRITE SECTORS and MULTIPLE of 1 to
+        // 256 sectors (mostly short), the block size changed now and then, a slow and a fast card
+        if (RAND > 0) begin
+            integer it, op, n, l, bs, r;
+            r = $urandom(SEED);
+            bs = 16;
+            for (it = 0; it < RAND; it++) begin
+                op = $urandom_range(0, 19);
+                r = $urandom_range(0, 99);
+                n = (r < 50) ? $urandom_range(1, 4) : (r < 80) ? $urandom_range(5, 20) :
+                    (r < 97) ? $urandom_range(21, 130) : 256;
+                l = $urandom_range(0, TOTAL - 300);
+                if (op == 0) begin
+                    bs = 1 << $urandom_range(0, 4);
+                    set_multiple(bs, 1);
+                end else if (op == 1) begin
+                    wr_busy = ($urandom_range(0, 2) == 0) ? 2 : ($urandom_range(0, 1) ? 200 : 4000);
+                end else if (op < 7) read_multiple(l, n, bs);
+                else if (op < 13) write_multiple(l, n, bs);
+                else if (op < 16) read_sectors(8'h20, l, n);
+                else write_sectors(l, n);
+            end
+            wr_busy = 200;
+        end
         if (errors == 0) $display("PASS: all checks");
         else $display("FAILED: %0d checks", errors);
         $finish;
     end
     initial begin
-        #1500000000;
+        #(64'd1500000000 + RAND * 64'd100000000);
         $fatal(1, "timeout");
     end
 endmodule
