@@ -392,11 +392,12 @@ constant C_MENU_JOY_RAMP_SLOW : natural := 77;  -- the axes from the ramp, 0.7 s
 constant C_MENU_JOY_SNAP      : natural := 79;  -- with a ramp: back to centre at once (default off)
 constant C_MENU_SND_SB        : natural := 85;  -- Sound: the SB16 alone (no MT-32)
 constant C_MENU_SND_MT32      : natural := 86;  -- Sound: the MT-32 alone (87: both, the default)
-constant C_MENU_MT32V_FULL    : natural := 91;  -- MT-32 volume: full (92: -6 dB, the default)
-constant C_MENU_MT32V_12      : natural := 93;  -- MT-32 volume: -12 dB
-constant C_MENU_NET           : natural := 96;  -- the NE2000 and the Ethernet port (default off)
-constant C_MENU_W32           : natural := 97;  -- the VGA is an ET4000/W32i (default on; CORE/sv/w32)
-constant C_MENU_RESET         : natural := 100; -- momentary: m2m-rom.asm resets through the CSR
+constant C_MENU_MT32M_CM      : natural := 92;  -- MT-32 model: the CM-32L (91: the MT-32, the default)
+constant C_MENU_MT32V_FULL    : natural := 96;  -- MT-32 volume: full (97: -6 dB, the default)
+constant C_MENU_MT32V_12      : natural := 98;  -- MT-32 volume: -12 dB
+constant C_MENU_NET           : natural := 101; -- the NE2000 and the Ethernet port (default off)
+constant C_MENU_W32           : natural := 102; -- the VGA is an ET4000/W32i (default on; CORE/sv/w32)
+constant C_MENU_RESET         : natural := 105; -- momentary: m2m-rom.asm resets through the CSR
 
 -- The internal floppy drive as a PC drive writes (fdd_phys.vhd); false: a read-only build
 constant C_FDD_WRITE          : boolean := true;
@@ -432,6 +433,8 @@ signal qnice_mt32_full        : std_logic;
 signal qnice_mt32_sel         : std_logic;
 signal qnice_mt32_ok          : std_logic := '0';
 signal main_mt32_ok           : std_logic;
+signal qnice_mt32_cm          : std_logic := '0';   -- CTL 0x0056 bit 1: the CM-32L
+signal main_mt32_cm           : std_logic;
 signal main_mt32_dout         : std_logic_vector(35 downto 0);
 signal main_mt32_empty        : std_logic;
 signal main_mt32_ready        : std_logic;
@@ -883,6 +886,7 @@ component z486_mega65 is
       mt32_ld_addr       : in    std_logic_vector(18 downto 0);
       mt32_ld_data       : in    std_logic_vector(15 downto 0);
       mt32_roms_ok       : in    std_logic;
+      mt32_cm            : in    std_logic;
       ne2k_enable        : in    std_logic;
       ne2k_mac           : in    std_logic_vector(47 downto 0);
       w32_on             : in    std_logic;
@@ -1342,6 +1346,7 @@ begin
          mt32_ld_addr       => main_mt32_dout(34 downto 16),
          mt32_ld_data       => main_mt32_dout(15 downto 0),
          mt32_roms_ok       => main_mt32_ok,
+         mt32_cm            => main_mt32_cm,
          -- the menu's "Network card": the NE2000 at 300h, IRQ 10, on the Ethernet port
          ne2k_enable        => main_osm_control_i(C_MENU_NET),
          ne2k_mac           => eth_mac,
@@ -2757,7 +2762,9 @@ begin
    --                opcode, 10 watchdog reset, 9 a MIDI byte lost, 8 it has made a sound,
    --                7..0 MIDI bytes received (mod 256)
    --    0x0056      bit 0 = the MT-32's ROMs are in (m2m-rom.asm: C_DEV_PC_MT32, then this);
-   --                cleared with QNICE
+   --                bit 1 = they are the CM-32L's (the module); while bit 0 is 0 the machine is
+   --                held (z486_mega65.sv mt32_hold), so the firmware writes the module first
+   --                with bit 0 = 0, then sets bit 0; cleared with QNICE
    --    0x0010..17  read: the debug snapshot (p_main_dbg): status (bits 2..0 boot stage, 3 BIOS
    --                copied, 4/5 VGA BIOS signature checked/bad, 6 first instruction, 7 CPU PE,
    --                8 SDRAM busy, 9 PC in reset), POST count:code, CS, EIP low, EIP high,
@@ -2845,6 +2852,7 @@ begin
                qnice_hr_gap <= qnice_dev_data_i(7 downto 0);
             elsif qnice_dev_addr_i = x"0000056" then
                qnice_mt32_ok <= qnice_dev_data_i(0);
+               qnice_mt32_cm <= qnice_dev_data_i(1);
             end if;
          end if;
          -- one push per write to 0x0050, however long the write holds (high one full clock,
@@ -2869,6 +2877,7 @@ begin
          if qnice_rst_i = '1' then
             qnice_pc_roms_ok    <= "00";
             qnice_mt32_ok       <= '0';
+            qnice_mt32_cm       <= '0';
             qnice_l2_on         <= "11";
             qnice_hr_gap        <= x"1D";
          end if;
@@ -2935,7 +2944,7 @@ begin
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000050", x"00" & "000" & qnice_kin_count);
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000051", x"00" & "000" & qnice_min_count);
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000053", x"00" & qnice_hr_gap);
-      put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000056", x"000" & "000" & qnice_mt32_ok);
+      put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000056", x"000" & "00" & qnice_mt32_cm & qnice_mt32_ok);
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000054", qnice_dbg_w32(15 downto 0));
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000055", qnice_dbg_w32(31 downto 16));
       put(v_ctl and qnice_dev_addr_i(27 downto 12) = x"0001", "0000" & qnice_dbg_log_q);
@@ -3096,15 +3105,18 @@ begin
 
    main_mt32_take <= not main_mt32_empty and main_mt32_ready;
 
-   -- A level that changes once per boot
+   -- Levels that change once per boot or module switch (the firmware writes the module before it
+   -- sets bit 0, so the two arrive in that order)
    i_cdc_mt32_ok : entity work.cdc_stable
       generic map (
-         G_DATA_SIZE    => 1
+         G_DATA_SIZE    => 2
       )
       port map (
          src_data_i(0) => qnice_mt32_ok,
+         src_data_i(1) => qnice_mt32_cm,
          dst_clk_i     => main_clk,
-         dst_data_o(0) => main_mt32_ok
+         dst_data_o(0) => main_mt32_ok,
+         dst_data_o(1) => main_mt32_cm
       ); -- i_cdc_mt32_ok
 
 end architecture synthesis;

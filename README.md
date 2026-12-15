@@ -280,12 +280,19 @@ CPU and its board, and drives models of the LA32 synthesis chip and the Boss
 reverb chip (mt32-hdl, written from Munt), so what plays is the MT-32's own
 firmware, not a sample set.
 
-The ROMs are not included: put dumps of your own MT-32's on the SD card, in
-`/z486`:
+The ROMs are not included: put dumps of your own on the SD card, in `/z486`,
+under the names Munt and ScummVM use:
 
-- `mt32ctrl.rom`: the control ROM, version 1.07 (64 KB; Munt calls it
-  `MT32_CONTROL.ROM`)
-- `mt32pcm.rom`: the PCM ROM (512 KB; Munt's `MT32_PCM.ROM`)
+- `MT32_CONTROL.ROM`: the MT-32's control ROM, version 1.07 (64 KB; other
+  versions boot only with luck)
+- `MT32_PCM.ROM`: the PCM ROM (512 KB)
+- `CM32L_CONTROL.ROM`: for the CM-32L (below), its control ROM, version 1.02
+  (64 KB)
+- `CM32L_PCM.ROM` (1 MB) serves instead of `MT32_PCM.ROM`: its first half is
+  the same
+
+(The short names of the first MT-32 builds, `mt32ctrl.rom`, `mt32pcm.rom` and
+`cm32lctrl.rom`, work too.)
 
 The core loads them while the PC boots (a few seconds, during which the menu
 does not open); without them, or with files of another size, there is no
@@ -298,6 +305,18 @@ The menu's "Sound" chooses what is in the PC: "SB16", "MT-32" or
 software finds no Sound Blaster; AdLib's FM at 388h and the CD audio stay.
 With "SB16" alone the core does not load the MT-32's ROMs and the MPU-401's
 MIDI goes nowhere. Reset the PC after a change.
+
+"MT-32 model" chooses the module: "MT-32 (v1.07)" (the default), the
+first-generation MT-32 that late-80s games were written for, or
+"CM-32L / LAPC-I", the second generation that Sierra's and others' early-90s
+games expect (on an MT-32 their sound effects come out as instruments). The
+same model of Rollin' Llama's runs both, its two boards in one (the CPU's
+second-generation settings, the LA32 and the reverb switch with it). A change
+takes effect at once: the core holds the module, loads the other control ROM
+(a second or two) and lets it boot again, so a game's uploaded instruments are
+gone: restart the game. The CM-32L's PCM ROM is 1 MB; its first half is the
+MT-32's PCM ROM, its second half (the sound effects) is not loaded yet,
+so those sounds are silent for now.
 
 Below it, "MT-32 volume" sets the MT-32's level in the output: "Full",
 "-6 dB" (the default) or "-12 dB". The Sound Blaster's mixer doesn't change it,
@@ -382,9 +401,9 @@ its frames to the network; here the core does that itself.
   overwrite it.
 - Windows draws the mouse pointer itself (the ET4000AX has no hardware
   cursor), so it can flicker when the picture under it changes.
-- The MT-32 is the first-generation one (control ROM 1.07): no CM-32L or
-  LAPC-I sound effects yet, and no other control ROM versions. Its LCD
-  messages (games print some) are not shown.
+- The MT-32 (control ROM 1.07) and the CM-32L (1.02) only, no other control
+  ROM versions; the CM-32L's sound effects (the second half of its PCM ROM)
+  are silent yet. The MT-32's LCD messages (games print some) are not shown.
 - The MPU-401 at 330h (from z486_MiSTer) has UART mode only, as most games
   use it; software that needs the MPU's intelligent mode finds no MPU.
 - The NE2000 receives frames to its own address and broadcasts: no multicast

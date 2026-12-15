@@ -610,18 +610,21 @@ def iot_port(port, val, wr, dsp):
 
 
 def mt32_state():
-    # mt32_z486.sv's status (mega65.vhd C_DEV_PC_CTL 0x000F; 0x0056 bit 0: the ROMs are in)
+    # mt32_z486.sv's status (mega65.vhd C_DEV_PC_CTL 0x000F; 0x0056 bit 0: the ROMs are in,
+    # bit 1: they are the CM-32L's)
     v = dump(0x800F, 0x800F)[0]
     ok = dump(0x8056, 0x8056)[0]
     if v is None or v == 0xEEEE or ok == 0xEEEE:
         return "MT-32: no state in this core"
+    name = "CM-32L" if ok >> 1 & 1 else "MT-32"
     if not ok & 1:
-        return "MT-32: its ROMs are not loaded (the menu's Sound, or /z486/mt32ctrl.rom, mt32pcm.rom)"
+        return ("MT-32: its ROMs are not loaded (the menu's Sound, or /z486/MT32_CONTROL.ROM or "
+                "CM32L_CONTROL.ROM, MT32_PCM.ROM)")
     flags = [n for b, n in ((14, "booted"), (13, "turbo boot"), (12, "HALTED"),
                             (11, "UNIMPLEMENTED OPCODE"), (10, "WATCHDOG RESET"),
                             (9, "MIDI byte lost"), (8, "has made a sound")) if v >> b & 1]
-    return "MT-32: CPU %s; %s; %d MIDI bytes received (mod 256)" % (
-        "running" if v >> 15 & 1 else "in reset", ", ".join(flags) or "-", v & 0xFF)
+    return "%s: CPU %s; %s; %d MIDI bytes received (mod 256)" % (
+        name, "running" if v >> 15 & 1 else "in reset", ", ".join(flags) or "-", v & 0xFF)
 
 
 def iotrace(opts):

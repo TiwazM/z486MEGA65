@@ -15,6 +15,7 @@ import sys
 
 import la32_lutram
 import la32_share
+import mt32_cm
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 GEN = os.path.join(ROOT, "CORE", "gen")
@@ -33,10 +34,13 @@ DATA = ["z486/ucode.hex", "z486/pla_entry_rom.hex", "z486/pla_group_entry.hex",
 # mt32-hdl, GPL-2.0-or-later, the commit rollin-llama pins). Read in place, or from CORE/gen like
 # the z486 sources where a file sets `default_nettype none (its ports all have a net type: the
 # copy only keeps `none from reaching the files read after it). The card's mt32_fetch.sv (PCM
-# from its PSRAM) is not used: the PCM ROM is block RAM in mt32_z486.sv
+# from its PSRAM) is not used: the PCM ROM is block RAM in mt32_z486.sv. Nor are its two boards
+# (mt32_board.sv, cm32l_board.sv): CORE/sv/mt32cm_board.sv is both, chosen at run time (the
+# MT-32 or the CM-32L), with the CPU's and the LA32 wrapper's second-generation settings as a
+# run-time input too (tools/mt32_cm.py, in TRANSFORMS below)
 MT32 = ["rollin-llama/hdl/mcs96/mcs96_decode_pkg.sv", "rollin-llama/hdl/mcs96/mcs96_core.sv",
         "rollin-llama/hdl/mcs96/mcs96_sfr.sv", "rollin-llama/hdl/mcs96/mcs96_top.sv",
-        "rollin-llama/hdl/mcs96/mcs96_pacer.sv", "rollin-llama/hdl/mcs96/mt32_board.sv",
+        "rollin-llama/hdl/mcs96/mcs96_pacer.sv",
         "rollin-llama/hdl/card/rl_afifo.sv", "rollin-llama/hdl/mt32/mt32_xing.sv",
         "mt32-hdl/rtl/breverb_chip.sv", "mt32-hdl/rtl/la32_chip.sv",
         "rollin-llama/hdl/mt32/mt32_la32.sv"]
@@ -53,7 +57,14 @@ NETTYPE_NONE = re.compile(r"`default_nettype\s+none")
 # copies; the whole MT-32 15,107 -> 14,804 LUTs out of context; mt32-hdl's tools/test.sh with both
 # PCM ROMs 402/402, Rollin' Llama's mt32top and cm32ltop at their recorded hashes)
 TRANSFORMS = {"mt32-hdl/rtl/la32_chip.sv":
-              lambda text: la32_lutram.transform(la32_share.transform(text))}
+              lambda text: la32_lutram.transform(la32_share.transform(text)),
+              # the MT-32 or the CM-32L at run time (cm_mode): the CPU's settings, the LA32
+              # wrapper's board generation and reverb tables (tools/mt32_cm.py; Rollin' Llama's
+              # mt32top and cm32ltop at their recorded hashes with mt32cm_board.sv, 2026-12-14)
+              "rollin-llama/hdl/mcs96/mcs96_top.sv": mt32_cm.transform_top,
+              "rollin-llama/hdl/mcs96/mcs96_core.sv": mt32_cm.transform_core,
+              "rollin-llama/hdl/mcs96/mcs96_sfr.sv": mt32_cm.transform_sfr,
+              "rollin-llama/hdl/mt32/mt32_la32.sv": mt32_cm.transform_la32}
 
 # Source changes for the MEGA65, (old, new) pairs that must each occur once.
 # sdram.v: at or below FREQ66 it takes one cycle for tRP and tRCD, which is 15.6 ns at the

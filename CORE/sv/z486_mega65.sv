@@ -128,6 +128,8 @@ module z486_mega65 #(
     input  wire [18:0] mt32_ld_addr,
     input  wire [15:0] mt32_ld_data,
     input  wire        mt32_roms_ok,       // the ROMs are in: the machine may run
+    input  wire        mt32_cm,            // the module: 0 the MT-32, 1 the CM-32L (set by QNICE
+                                           // with the control ROM, while mt32_roms_ok is 0)
 
     input  wire        cpu_slow,           // the CPU at 33 MHz (z486's throttle), else full speed
     input  wire        video_f60,          // every VGA mode retimed to 60 Hz (MiSTer's default);
@@ -937,8 +939,10 @@ assign fb_pal_wr = vga_pal_we;
 // ------------------------------------------------------------------------------------------
 // The Roland MT-32 (mt32_z486.sv) behind the MPU-401 at 330h: its MIDI is the MPU's serial line,
 // its control ROM and its PCM ROM come from QNICE into its block RAM (the loader below), and its
-// samples join the mix on clk_audio. The machine resets with the core's hard reset only
-// (reset_meta): a PC reset (the 8042's, Ctrl+Alt+Del) leaves it running, as a real MT-32 runs on.
+// samples join the mix on clk_audio. The machine resets with the core's hard reset (reset_meta)
+// and is held while its ROMs are not in (mt32_hold: QNICE clears mt32_roms_ok to load the other
+// module's control ROM, then sets the module and releases it); a PC reset (the 8042's,
+// Ctrl+Alt+Del) leaves it running, as a real MT-32 runs on.
 // ------------------------------------------------------------------------------------------
 
 // The loader (clk_sys): a control ROM word goes to the board's block RAM through a handshake
@@ -947,6 +951,7 @@ assign fb_pal_wr = vga_pal_we;
 wire        mt32_crom_ready;
 wire [15:0] mt32_l, mt32_r;
 wire        mt32_reset = reset_meta[1];
+wire        mt32_hold  = !mt32_roms_ok;
 
 assign mt32_ld_ready = mt32_ld_crom ? mt32_crom_ready : 1'b1;
 
@@ -960,6 +965,8 @@ mt32_z486 mt32 (
     .clk_root   (clk_audio),
     .clk_sys    (clk_sys),
     .reset      (mt32_reset),
+    .hold       (mt32_hold),
+    .cm_mode    (mt32_cm),
     .run        (mt32_run),
     .midi_tx    (mpu_tx),
     .crom_valid (mt32_ld_valid && mt32_ld_crom),

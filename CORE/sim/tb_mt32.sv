@@ -14,6 +14,7 @@ module tb_mt32;
     always #20.360 clk_root = ~clk_root;
 
     logic        reset = 1;
+    logic        hold = 0;
     logic        midi_tx = 1;
     logic        crom_valid = 0;
     logic [14:0] crom_addr;
@@ -26,6 +27,7 @@ module tb_mt32;
 
     mt32_z486 dut (
         .clk_ctrl(clk_ctrl), .clk_root(clk_root), .clk_sys(clk_sys), .reset(reset),
+        .hold(hold), .cm_mode(1'b0),
         .run(1'b0), .midi_tx(midi_tx),
         .crom_valid(crom_valid), .crom_ready(crom_ready),
         .crom_addr(crom_addr), .crom_data(crom_data),
@@ -80,6 +82,16 @@ module tb_mt32;
               "ROM word 7FFF = BEEF (the last)");
         check(dut.u_board.u_ga.rom_e[15'h4000] == 8'h04 && dut.u_board.u_ga.rom_o[15'h4000] == 8'h03,
               "ROM word 4000 = 0304 (written twice)");
+
+        // held (the firmware's module switch): the machine in reset, the fill path not
+        hold = 1; #2000;
+        crom_write(15'h0002, 16'hC0DE);
+        #2000;
+        check(dut.u_board.u_ga.rom_e[2] == 8'hDE && dut.u_board.u_ga.rom_o[2] == 8'hC0,
+              "a ROM word lands while the machine is held");
+        check(dut.ctrl_rst == 1'b1 && dut.root_rst == 1'b1, "held: the machine's resets are up");
+        hold = 0; #2000;
+        check(dut.ctrl_rst == 1'b0 && dut.root_rst == 1'b0, "released: the resets are down");
 
         // a reset with no word in flight writes nothing
         reset = 1; #500 reset = 0; #3000;

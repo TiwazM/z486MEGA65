@@ -35,20 +35,34 @@
 // clock (rl_top_mt32's TURBO BOOT: the firmware's boot is delay loops, ~76 ms instead of 899),
 // at most TURBO_CLKS clocks (another ROM than v1.07 draws another sign-on).
 //
+// The MT-32 or the CM-32L (cm_mode, 2026-12-14): Rollin' Llama's two boards in one
+// (mt32cm_board.sv: the 8095 with a 16-bit bus or the P8098 with an 8-bit bus, the same block
+// RAMs), the CPU's and the LA32 wrapper's second-generation settings as an input (tools/mt32_cm.py),
+// and the CM-32L's output stage: rl_top_cm32l.sv's VCA, the CPU's PWM pin measured over 256 state
+// times as the master volume's gain. The CM-32L's PCM ROM is 1 MB; its first half is the MT-32's
+// (the same bytes), the second half (its sound effects) is not in the block RAM yet: reads there
+// answer 0000, silence in the LA32's log format. cm_mode changes only while `hold` is up: the
+// firmware holds the machine, loads the other control ROM, sets the mode, then releases it.
+//
 `default_nettype none
 
 module mt32_z486 #(
     parameter int CTRL_HZ         = 47_142_857, // clk_ctrl: the MIDI receiver's bit time
     parameter int PACE_ADD        = 14,         // state times per PACE_DEN clk_ctrl cycles
     parameter int PACE_DEN        = 165,
-    parameter int AD_STATES       = 168,        // the C8095-90's A/D conversion
+    parameter int AD_STATES       = 168,        // the C8095-90's A/D conversion (the MT-32)
+    parameter int AD_STATES_CM    = 88,         // the P8098's (the CM-32L)
     parameter int MIDI_GAP_STATES = 1288,       // state times between bytes into the CPU
-    parameter int TURBO_CLKS      = 8_388_607   // the turbo boot's limit (178 ms of clk_ctrl)
+    parameter int TURBO_CLKS      = 8_388_607,  // the turbo boot's limit (178 ms of clk_ctrl)
+    parameter int VCA_D0          = 250,        // the CM-32L's VCA (rl_top_cm32l.sv's fitted law):
+    parameter int VCA_K           = 262         //   gain = (VCA_D0 - duty) * VCA_K / 65536
 ) (
     input  wire        clk_ctrl,       // 47.143 MHz: the CPU and the board
     input  wire        clk_root,       // clk_audio: the LA32, the reverb, the samples
     input  wire        clk_sys,        // the PC's clock: the controls, the loader, the memory
-    input  wire        reset,          // the core's reset (clk_sys)
+    input  wire        reset,          // the core's reset (clk_sys): everything
+    input  wire        hold,           // clk_sys: the machine in reset, the ROM fill paths not
+    input  wire        cm_mode,        // clk_sys: 1 = the CM-32L; changes only while `hold` is up
 
     input  wire        run,            // clk_sys: the MT-32 is there and its ROMs are in
     input  wire        midi_tx,        // the MPU-401's MIDI out (any clock: synchronized here)
@@ -75,16 +89,31 @@ module mt32_z486 #(
 );
 
     // =========================================================================
-    // Resets: the core's reset, asserted at once, released on each clock
+    // Resets: the core's reset or `hold` for the machine, the core's reset alone for the control
+    // ROM's fill (it must work while the machine is held); asserted at once, released on each
+    // clock
     // =========================================================================
+    logic mach_rst;                  // clk_sys
+    always_ff @(posedge clk_sys) mach_rst <= reset || hold;
     (* ASYNC_REG = "TRUE" *) logic [2:0] rc_ctrl = 3'b111;
     (* ASYNC_REG = "TRUE" *) logic [2:0] rc_root = 3'b111;
+    (* ASYNC_REG = "TRUE" *) logic [2:0] rf_ctrl = 3'b111;
+    always_ff @(posedge clk_ctrl or posedge mach_rst)
+        if (mach_rst) rc_ctrl <= 3'b111; else rc_ctrl <= {rc_ctrl[1:0], 1'b0};
+    always_ff @(posedge clk_root or posedge mach_rst)
+        if (mach_rst) rc_root <= 3'b111; else rc_root <= {rc_root[1:0], 1'b0};
     always_ff @(posedge clk_ctrl or posedge reset)
-        if (reset) rc_ctrl <= 3'b111; else rc_ctrl <= {rc_ctrl[1:0], 1'b0};
-    always_ff @(posedge clk_root or posedge reset)
-        if (reset) rc_root <= 3'b111; else rc_root <= {rc_root[1:0], 1'b0};
+        if (reset) rf_ctrl <= 3'b111; else rf_ctrl <= {rf_ctrl[1:0], 1'b0};
     wire ctrl_rst = rc_ctrl[2];
     wire root_rst = rc_root[2];
+    wire fill_rst = rf_ctrl[2];
+
+    // the module (quasi-static: it changes only while the machine is held)
+    (* ASYNC_REG = "TRUE" *) logic [1:0] cm_cs, cm_rs;
+    always_ff @(posedge clk_ctrl) cm_cs <= {cm_cs[0], cm_mode};
+    always_ff @(posedge clk_root) cm_rs <= {cm_rs[0], cm_mode};
+    wire cm_c = cm_cs[1];
+    wire cm_r = cm_rs[1];
 
     // `run` into clk_ctrl and clk_root (a level)
     (* ASYNC_REG = "TRUE" *) logic [1:0] run_cs, run_rs;
@@ -211,7 +240,7 @@ module mt32_z486 #(
         cf_req_s <= {cf_req_s[0], cf_req_t};
         cf_req_d <= cf_req_s[1];
         crom_we  <= 1'b0;
-        if (ctrl_rst) begin                  // both sides reset together: no word in flight
+        if (fill_rst) begin                  // both sides reset together: no word in flight
             cf_ack_t <= cf_req_s[1];
         end else if (cf_req_s[1] != cf_req_d) begin   // the word is held since the toggle
             crom_we  <= 1'b1;
@@ -319,15 +348,16 @@ module mt32_z486 #(
     wire [7:0]  so_latch;
     wire        wdt_reset, dbg_unimpl, dbg_halt;
     wire        fe_int;
+    wire        pwm_pin;             // the CM-32L's VCA control (the CPU's PWM output)
 
-    mt32_board #(
-        .ROM_E_HEX  (""),            // no Roland data in the bitstream: the loader fills it
-        .ROM_O_HEX  (""),
-        .SRAM_FILL  (8'h00),
-        .AD_STATES  (AD_STATES),
-        .HAS_LA32   (1'b1)
+    mt32cm_board #(                  // no Roland data in the bitstream: the loader fills it
+        .SRAM_FILL    (8'h00),
+        .AD_STATES    (AD_STATES),
+        .AD_STATES_CM (AD_STATES_CM),
+        .HAS_LA32     (1'b1)
     ) u_board (
         .clk           (clk_ctrl),
+        .gen2          (cm_c),
         .ach7_level    (10'h3FF),    // the VOLUME knob at full scale (the menu sets the level)
         .rst_n         (brd_rst_n),
         .st_tick       (st_tick),
@@ -360,9 +390,12 @@ module mt32_z486 #(
         .wdir_we       (),
         .p0_sample_clk (),
         .wdt_reset     (wdt_reset),
+        .pwm_out       (pwm_pin),
         .dbg_unimpl    (dbg_unimpl),
         .dbg_halt      (dbg_halt),
-        .st_cycles     (b_st_cycles)
+        .st_cycles     (b_st_cycles),
+        .dbg_ccb       (),
+        .dbg_ccb_v     ()
     );
 
     // =========================================================================
@@ -415,9 +448,14 @@ module mt32_z486 #(
     wire         crsp_v = (rq_n != 3'd0);
     wire  [15:0] crsp_d = rq[rq_rp[1:0]];
     always_comb creq_r = (rq_n + {2'b0, rd1} + {2'b0, rd2}) < 3'd3;   // one more fits
+    // the CM-32L's second 512 KB (word address bit 18) is not here yet: 0000, silence
+    logic        hi1;
     always_ff @(posedge clk_root) begin       // the RAM: address and output registers
-        if (creq_v && creq_r) pcm_q1 <= pcm[caddr[17:0]];
-        pcm_q2 <= pcm_q1;
+        if (creq_v && creq_r) begin
+            pcm_q1 <= pcm[caddr[17:0]];
+            hi1    <= caddr[18];
+        end
+        pcm_q2 <= hi1 ? 16'h0000 : pcm_q1;
     end
     always_ff @(posedge clk_root) begin
         if (root_rst) begin
@@ -436,11 +474,12 @@ module mt32_z486 #(
     wire signed [15:0] mix_l, mix_r;
 
     mt32_la32 #(
-        .GEN2     (1'b0),            // the first-generation board (v1.07)
-        .CM32L    (1'b0),
+        .GEN2     (1'b0),            // the first-generation board (v1.07), or by cm_mode the
+        .CM32L    (1'b0),            // second (the CM-32L's) with its reverb tables
         .PCM_BASE (24'h000000)
     ) u_la32 (
         .clk_ctrl (clk_ctrl), .ctrl_rst (ctrl_rst),
+        .cm_mode  (cm_c),            // static while the machine runs (tools/mt32_cm.py)
         .cw_v     (la32_v),  .cw_we (la32_we),
         .cw_addr  (la32_addr), .cw_wdata (la32_wdata),
         .cw_rdata (la32_rdata),
@@ -462,6 +501,60 @@ module mt32_z486 #(
         .dbg_stuck_pith(), .dbg_stuck_ep (), .dbg_busy ()
     );
 
+    // =========================================================================
+    // The CM-32L's VCA (rl_top_cm32l.sv): the CPU's PWM pin, high state times per 256-state
+    // window, is the master volume's control voltage; gain = (VCA_D0 - duty) * VCA_K / 65536,
+    // saturating (duty 0 = wide open, 255 = mute). The MT-32 has none: unity.
+    // =========================================================================
+    logic [8:0] pwm_acc;
+    logic [7:0] pwm_ix;
+    logic [7:0] vca_duty;
+    always_ff @(posedge clk_ctrl) begin
+        if (brd_rst) begin
+            pwm_acc <= '0; pwm_ix <= '0; vca_duty <= 8'h00;
+        end else if (st_tick) begin
+            if (pwm_ix == 8'd255) begin
+                vca_duty <= (pwm_acc + {8'd0, pwm_pin}) > 9'd255
+                          ? 8'hFF : 8'((pwm_acc + {8'd0, pwm_pin}));
+                pwm_acc  <= '0;
+                pwm_ix   <= '0;
+            end else begin
+                pwm_acc <= pwm_acc + {8'd0, pwm_pin};
+                pwm_ix  <= pwm_ix + 8'd1;
+            end
+        end
+    end
+    // into clk_root by a toggle (the value is then stable for a whole PWM period)
+    logic [7:0] vca_hold;
+    logic       vca_tog;
+    always_ff @(posedge clk_ctrl) begin
+        if (ctrl_rst) begin vca_hold <= 8'h00; vca_tog <= 1'b0; end
+        else if (soc_tick && (vca_duty != vca_hold)) begin
+            vca_hold <= vca_duty;
+            vca_tog  <= ~vca_tog;
+        end
+    end
+    (* ASYNC_REG = "TRUE" *) logic vca_tog_m, vca_tog_s;
+    logic       vca_tog_q;
+    logic [7:0] vca_gain;
+    always_ff @(posedge clk_root) begin
+        if (root_rst) begin
+            vca_tog_m <= 1'b0; vca_tog_s <= 1'b0; vca_tog_q <= 1'b0;
+            vca_gain  <= 8'h00;
+        end else begin
+            vca_tog_m <= vca_tog;  vca_tog_s <= vca_tog_m;
+            vca_tog_q <= vca_tog_s;
+            if (vca_tog_s != vca_tog_q) vca_gain <= vca_hold;
+        end
+    end
+    wire [8:0]  vca_inv   = (vca_gain >= 8'(VCA_D0)) ? 9'd0 : 9'(8'(VCA_D0) - vca_gain);
+    wire [17:0] vca_fit18 = 18'(vca_inv) * 18'(VCA_K);
+    wire [15:0] vca_mul   = (vca_fit18 > 18'd65535) ? 16'hFFFF : vca_fit18[15:0];
+    wire signed [32:0] vca_pl = $signed({1'b0, vca_mul}) * mix_l;
+    wire signed [32:0] vca_pr = $signed({1'b0, vca_mul}) * mix_r;
+    wire signed [15:0] out_l  = cm_r ? vca_pl[31:16] : mix_l;
+    wire signed [15:0] out_r  = cm_r ? vca_pr[31:16] : mix_r;
+
     // the samples: 0 while the machine is in reset (the LA32 keeps its last parameters, so a
     // note sounding when the CPU was stopped would go on)
     logic heard;
@@ -469,8 +562,8 @@ module mt32_z486 #(
         if (root_rst || !run_r) begin
             audio_l <= 16'd0; audio_r <= 16'd0; heard <= 1'b0;
         end else if (out_valid) begin
-            audio_l <= mix_l; audio_r <= mix_r;
-            if ((mix_l | mix_r) != 16'd0) heard <= 1'b1;
+            audio_l <= out_l; audio_r <= out_r;
+            if ((out_l | out_r) != 16'd0) heard <= 1'b1;
         end
     end
 

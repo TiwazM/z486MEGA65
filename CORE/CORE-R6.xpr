@@ -386,7 +386,7 @@
           <Attr Name="UsedIn" Val="simulation"/>
         </FileInfo>
       </File>
-      <File Path="$PPRDIR/../rollin-llama/hdl/mcs96/mcs96_core.sv">
+      <File Path="$PPRDIR/gen/rollin-llama/hdl/mcs96/mcs96_core.sv">
         <FileInfo>
           <Attr Name="UsedIn" Val="synthesis"/>
           <Attr Name="UsedIn" Val="simulation"/>
@@ -398,13 +398,13 @@
           <Attr Name="UsedIn" Val="simulation"/>
         </FileInfo>
       </File>
-      <File Path="$PPRDIR/../rollin-llama/hdl/mcs96/mcs96_sfr.sv">
+      <File Path="$PPRDIR/gen/rollin-llama/hdl/mcs96/mcs96_sfr.sv">
         <FileInfo>
           <Attr Name="UsedIn" Val="synthesis"/>
           <Attr Name="UsedIn" Val="simulation"/>
         </FileInfo>
       </File>
-      <File Path="$PPRDIR/../rollin-llama/hdl/mcs96/mcs96_top.sv">
+      <File Path="$PPRDIR/gen/rollin-llama/hdl/mcs96/mcs96_top.sv">
         <FileInfo>
           <Attr Name="UsedIn" Val="synthesis"/>
           <Attr Name="UsedIn" Val="simulation"/>
@@ -446,12 +446,6 @@
           <Attr Name="UsedIn" Val="simulation"/>
         </FileInfo>
       </File>
-      <File Path="$PPRDIR/../rollin-llama/hdl/mcs96/mt32_board.sv">
-        <FileInfo>
-          <Attr Name="UsedIn" Val="synthesis"/>
-          <Attr Name="UsedIn" Val="simulation"/>
-        </FileInfo>
-      </File>
       <File Path="$PPRDIR/gen/rollin-llama/hdl/mt32/mt32_la32.sv">
         <FileInfo>
           <Attr Name="UsedIn" Val="synthesis"/>
@@ -465,6 +459,12 @@
         </FileInfo>
       </File>
       <File Path="$PPRDIR/sv/mt32_z486.sv">
+        <FileInfo>
+          <Attr Name="UsedIn" Val="synthesis"/>
+          <Attr Name="UsedIn" Val="simulation"/>
+        </FileInfo>
+      </File>
+      <File Path="$PPRDIR/sv/mt32cm_board.sv">
         <FileInfo>
           <Attr Name="UsedIn" Val="synthesis"/>
           <Attr Name="UsedIn" Val="simulation"/>
