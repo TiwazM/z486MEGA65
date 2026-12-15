@@ -435,6 +435,16 @@ signal qnice_mt32_ok          : std_logic := '0';
 signal main_mt32_ok           : std_logic;
 signal qnice_mt32_cm          : std_logic := '0';   -- CTL 0x0056 bit 1: the CM-32L
 signal main_mt32_cm           : std_logic;
+signal qnice_mt32_sfx         : std_logic := '0';   -- CTL 0x0056 bit 2: its effects in HyperRAM
+signal main_mt32_sfx          : std_logic;
+-- the MT-32's HyperRAM reads (the CM-32L's sound effects, mt32_hrarb.vhd; main_clk)
+signal main_mt32_hr_req       : std_logic;
+signal main_mt32_hr_addr      : std_logic_vector(19 downto 0);
+signal main_mt32_hr_acc       : std_logic;
+signal main_mt32_hr_val       : std_logic;
+signal main_mt32_hr_data      : std_logic_vector(63 downto 0);
+signal mt32_diag              : std_logic_vector(31 downto 0);   -- frames repeated, ticks dropped
+signal qnice_mt32_diag        : std_logic_vector(31 downto 0);
 signal main_mt32_dout         : std_logic_vector(35 downto 0);
 signal main_mt32_empty        : std_logic;
 signal main_mt32_ready        : std_logic;
@@ -709,6 +719,15 @@ signal main_ddram_din         : std_logic_vector(63 downto 0);
 signal main_ddram_be          : std_logic_vector(7 downto 0);
 signal main_ddram_we          : std_logic;
 signal main_hr_addr           : std_logic_vector(19 downto 0);  -- HyperRAM, 64-bit words
+signal main_arb_write         : std_logic;                      -- mt32_hrarb -> avm_fifo
+signal main_arb_read          : std_logic;
+signal main_arb_addr          : std_logic_vector(19 downto 0);
+signal main_arb_wdata         : std_logic_vector(63 downto 0);
+signal main_arb_be            : std_logic_vector(7 downto 0);
+signal main_arb_burst         : std_logic_vector(7 downto 0);
+signal main_arb_rdata         : std_logic_vector(63 downto 0);
+signal main_arb_rdv           : std_logic;
+signal main_arb_wait          : std_logic;
 
 signal hr_wide_write          : std_logic;
 signal hr_wide_read           : std_logic;
@@ -887,6 +906,12 @@ component z486_mega65 is
       mt32_ld_data       : in    std_logic_vector(15 downto 0);
       mt32_roms_ok       : in    std_logic;
       mt32_cm            : in    std_logic;
+      mt32_sfx           : in    std_logic;
+      mt32_hr_req        : out   std_logic;
+      mt32_hr_addr       : out   std_logic_vector(19 downto 0);
+      mt32_hr_acc        : in    std_logic;
+      mt32_hr_val        : in    std_logic;
+      mt32_hr_data       : in    std_logic_vector(63 downto 0);
       ne2k_enable        : in    std_logic;
       ne2k_mac           : in    std_logic_vector(47 downto 0);
       w32_on             : in    std_logic;
@@ -949,6 +974,7 @@ component z486_mega65 is
       dbg_pic            : out   std_logic_vector(47 downto 0);
       dbg_irq            : out   std_logic_vector(15 downto 0);
       dbg_mt32           : out   std_logic_vector(15 downto 0);
+      dbg_mt32_diag      : out   std_logic_vector(31 downto 0);
       dbg_ps2            : out   std_logic_vector(15 downto 0);
       dbg_ps2_fifo       : out   std_logic_vector(15 downto 0);
       dbg_inta_bad       : out   std_logic_vector(15 downto 0);
@@ -1347,6 +1373,12 @@ begin
          mt32_ld_data       => main_mt32_dout(15 downto 0),
          mt32_roms_ok       => main_mt32_ok,
          mt32_cm            => main_mt32_cm,
+         mt32_sfx           => main_mt32_sfx,
+         mt32_hr_req        => main_mt32_hr_req,
+         mt32_hr_addr       => main_mt32_hr_addr,
+         mt32_hr_acc        => main_mt32_hr_acc,
+         mt32_hr_val        => main_mt32_hr_val,
+         mt32_hr_data       => main_mt32_hr_data,
          -- the menu's "Network card": the NE2000 at 300h, IRQ 10, on the Ethernet port
          ne2k_enable        => main_osm_control_i(C_MENU_NET),
          ne2k_mac           => eth_mac,
@@ -1422,6 +1454,7 @@ begin
          dbg_pic            => main_dbg_pic,
          dbg_irq            => main_dbg_irq,
          dbg_mt32           => mt32_dbg,
+         dbg_mt32_diag      => mt32_diag,
          dbg_ps2            => main_dbg_ps2,
          dbg_ps2_fifo       => main_dbg_ps2_fifo,
          dbg_inta_bad       => main_dbg_inta_bad,
@@ -2490,14 +2523,48 @@ begin
    fb_pal_clk_o <= main_clk;
 
    ---------------------------------------------------------------------------------------------
-   -- z486's DDR3 port in HyperRAM. DDR3 byte 0x3F800000.. (the SVGA framebuffer, 4 MB) is
-   -- HyperRAM 0x400000..0x7FFFFF; everything else (the boot image at 0x300C0000, all z486 reads
+   -- z486's DDR3 port in HyperRAM. DDR3 byte 0x3F800000.. (the SVGA framebuffer) is HyperRAM
+   -- 0x400000..0x5FFFFF: 2 MB, the W32i's video memory (its banks, linear window and
+   -- accelerator wrap there anyway; the ET4000AX's bank bit 5 and anything else above fold onto
+   -- it, MT32 branch 2026-12-15); everything else (the boot image at 0x300C0000, all z486 reads
    -- there) folds into HyperRAM 0x300000..0x3FFFFF. The framework's ascal buffer has the 3 MB
-   -- below 0x300000: three frames of 1 MB, triple buffered.
+   -- below 0x300000: three frames of 1 MB, triple buffered. HyperRAM 0x600000..0x67FFFF is the
+   -- CM-32L's sound effects (the second half of its PCM ROM: m2m-rom.asm MT32_SFX writes it,
+   -- mt32_z486.sv reads it through mt32_hrarb), which the PC cannot reach.
    ---------------------------------------------------------------------------------------------
 
-   main_hr_addr <= "1"   & main_ddram_addr(18 downto 0) when main_ddram_addr(28 downto 19) = "0011111110" else
+   main_hr_addr <= "10"  & main_ddram_addr(17 downto 0) when main_ddram_addr(28 downto 19) = "0011111110" else
                    "011" & main_ddram_addr(16 downto 0);
+
+   -- the MT-32's single reads among the PC's traffic (the PC first; mt32_hrarb.vhd)
+   i_mt32_hrarb : entity work.mt32_hrarb
+      port map (
+         clk_i             => main_clk,
+         rst_i             => main_ddram_rst,
+         s_write_i         => main_ddram_we,
+         s_read_i          => main_ddram_rd,
+         s_address_i       => main_hr_addr,
+         s_writedata_i     => main_ddram_din,
+         s_byteenable_i    => main_ddram_be,
+         s_burstcount_i    => main_ddram_burstcnt,
+         s_readdata_o      => main_ddram_dout,
+         s_readdatavalid_o => main_ddram_dout_ready,
+         s_waitrequest_o   => main_ddram_busy,
+         mt_req_i          => main_mt32_hr_req,
+         mt_addr_i         => main_mt32_hr_addr,
+         mt_accept_o       => main_mt32_hr_acc,
+         mt_valid_o        => main_mt32_hr_val,
+         mt_data_o         => main_mt32_hr_data,
+         m_write_o         => main_arb_write,
+         m_read_o          => main_arb_read,
+         m_address_o       => main_arb_addr,
+         m_writedata_o     => main_arb_wdata,
+         m_byteenable_o    => main_arb_be,
+         m_burstcount_o    => main_arb_burst,
+         m_readdata_i      => main_arb_rdata,
+         m_readdatavalid_i => main_arb_rdv,
+         m_waitrequest_i   => main_arb_wait
+      ); -- i_mt32_hrarb
 
    -- HyperRAM's reset in main_clk: a core reset (the reset button) resets HyperRAM, its arbiter
    -- and the HyperRAM side of the bridge (clk_m2m's hr_rst), so the main side's request FIFO
@@ -2526,15 +2593,15 @@ begin
       port map (
          s_clk_i               => main_clk,
          s_rst_i               => main_ddram_rst,
-         s_avm_waitrequest_o   => main_ddram_busy,
-         s_avm_write_i         => main_ddram_we,
-         s_avm_read_i          => main_ddram_rd,
-         s_avm_address_i       => main_hr_addr,
-         s_avm_writedata_i     => main_ddram_din,
-         s_avm_byteenable_i    => main_ddram_be,
-         s_avm_burstcount_i    => main_ddram_burstcnt,
-         s_avm_readdata_o      => main_ddram_dout,
-         s_avm_readdatavalid_o => main_ddram_dout_ready,
+         s_avm_waitrequest_o   => main_arb_wait,
+         s_avm_write_i         => main_arb_write,
+         s_avm_read_i          => main_arb_read,
+         s_avm_address_i       => main_arb_addr,
+         s_avm_writedata_i     => main_arb_wdata,
+         s_avm_byteenable_i    => main_arb_be,
+         s_avm_burstcount_i    => main_arb_burst,
+         s_avm_readdata_o      => main_arb_rdata,
+         s_avm_readdatavalid_o => main_arb_rdv,
          m_clk_i               => hr_clk_i,
          m_rst_i               => hr_rst_i,
          m_avm_waitrequest_i   => hr_wide_waitrequest,
@@ -2764,7 +2831,11 @@ begin
    --    0x0056      bit 0 = the MT-32's ROMs are in (m2m-rom.asm: C_DEV_PC_MT32, then this);
    --                bit 1 = they are the CM-32L's (the module); while bit 0 is 0 the machine is
    --                held (z486_mega65.sv mt32_hold), so the firmware writes the module first
-   --                with bit 0 = 0, then sets bit 0; cleared with QNICE
+   --                with bit 0 = 0, then sets bit 0; bit 2 = the CM-32L's sound effects are in
+   --                HyperRAM 0x600000 (m2m-rom.asm MT32_SFX; else they answer silence);
+   --                cleared with QNICE
+   --    0x0057      read: the MT-32's engine frames repeated (a tick late), mod 65536
+   --    0x0058      read: its engine ticks dropped, mod 65536 (mt32_la32's counters, quasi-static)
    --    0x0010..17  read: the debug snapshot (p_main_dbg): status (bits 2..0 boot stage, 3 BIOS
    --                copied, 4/5 VGA BIOS signature checked/bad, 6 first instruction, 7 CPU PE,
    --                8 SDRAM busy, 9 PC in reset), POST count:code, CS, EIP low, EIP high,
@@ -2853,6 +2924,7 @@ begin
             elsif qnice_dev_addr_i = x"0000056" then
                qnice_mt32_ok <= qnice_dev_data_i(0);
                qnice_mt32_cm <= qnice_dev_data_i(1);
+               qnice_mt32_sfx <= qnice_dev_data_i(2);
             end if;
          end if;
          -- one push per write to 0x0050, however long the write holds (high one full clock,
@@ -2878,6 +2950,7 @@ begin
             qnice_pc_roms_ok    <= "00";
             qnice_mt32_ok       <= '0';
             qnice_mt32_cm       <= '0';
+            qnice_mt32_sfx      <= '0';
             qnice_l2_on         <= "11";
             qnice_hr_gap        <= x"1D";
          end if;
@@ -2944,7 +3017,9 @@ begin
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000050", x"00" & "000" & qnice_kin_count);
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000051", x"00" & "000" & qnice_min_count);
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000053", x"00" & qnice_hr_gap);
-      put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000056", x"000" & "00" & qnice_mt32_cm & qnice_mt32_ok);
+      put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000056", x"000" & "0" & qnice_mt32_sfx & qnice_mt32_cm & qnice_mt32_ok);
+      put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000057", qnice_mt32_diag(15 downto 0));
+      put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000058", qnice_mt32_diag(31 downto 16));
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000054", qnice_dbg_w32(15 downto 0));
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000055", qnice_dbg_w32(31 downto 16));
       put(v_ctl and qnice_dev_addr_i(27 downto 12) = x"0001", "0000" & qnice_dbg_log_q);
@@ -3109,14 +3184,27 @@ begin
    -- sets bit 0, so the two arrive in that order)
    i_cdc_mt32_ok : entity work.cdc_stable
       generic map (
-         G_DATA_SIZE    => 2
+         G_DATA_SIZE    => 3
       )
       port map (
          src_data_i(0) => qnice_mt32_ok,
          src_data_i(1) => qnice_mt32_cm,
+         src_data_i(2) => qnice_mt32_sfx,
          dst_clk_i     => main_clk,
          dst_data_o(0) => main_mt32_ok,
-         dst_data_o(1) => main_mt32_cm
+         dst_data_o(1) => main_mt32_cm,
+         dst_data_o(2) => main_mt32_sfx
       ); -- i_cdc_mt32_ok
+
+   -- the MT-32's engine counters (pc_audio_clk), quasi-static: a word may tear while it counts
+   i_cdc_mt32_diag : entity work.cdc_stable
+      generic map (
+         G_DATA_SIZE    => 32
+      )
+      port map (
+         src_data_i => mt32_diag,
+         dst_clk_i  => qnice_clk_i,
+         dst_data_o => qnice_mt32_diag
+      ); -- i_cdc_mt32_diag
 
 end architecture synthesis;

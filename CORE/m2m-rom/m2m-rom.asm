@@ -1004,8 +1004,10 @@ _MTB_BITT       AND     1, R5
                 RET
 
 ; MT32_GET: the module R9 (1 the MT-32, 2 the CM-32L) from the device R8: the
-; machine held (CTL 0x0056 = 0), the PCM ROM if it was not in, the module's
-; control ROM, then 0x0056 = the module (bit 1) and after that bit 0 too.
+; machine held (CTL 0x0056 = only bit 2 kept), the PCM ROM if it was not in, the
+; module's control ROM, for the CM-32L its sound effects (the PCM ROM's second
+; half, into HyperRAM) if they were not in, then 0x0056 = bit 2 the effects, bit
+; 1 the module, and after that bit 0 too.
 ; Output: C=0 it runs, C=1 a file failed (the machine stays held). R8..R12
 ; changed.
 MT32_GET        INCRB
@@ -1018,8 +1020,14 @@ MT32_GET        INCRB
                 MOVE    M2M$RAMROM_DATA, R2
                 ADD     0x0056, R2              ; R2: CTL 0x0056
                 MOVE    @R2, R3
+                MOVE    R3, R4
+                AND     4, R4                   ; R4: bit 2 = the effects are in HyperRAM
                 AND     1, R3                   ; R3: 1 = the PCM ROM is in
-                MOVE    0, @R2                  ; hold the machine
+                MOVE    R4, @R2                 ; hold the machine
+                MOVE    MT32_TDEV, R5           ; into the MT-32's block RAM, from the
+                MOVE    PC_DEV_MT32, @R5        ; files' start
+                MOVE    MT32_SKIP, R5
+                MOVE    0, @R5
 
                 CMP     0, R3
                 RBRA    _MTG_CTRL, !Z
@@ -1040,14 +1048,33 @@ _MTG_CTRL2      MOVE    0x0080, R10
                 RSUB    MT32_TRY, 1
                 RBRA    _MTG_ERR, C
 
-                MOVE    M2M$RAMROM_DEV, R8      ; the module, then it may run
+                ; the CM-32L's sound effects: the PCM ROM's second half into HyperRAM
+                ; 0x600000 (mt32_z486.sv reads them there), once a core start; without the
+                ; file they stay silent
+                CMP     2, R1
+                RBRA    _MTG_GO, !Z
+                CMP     0, R4
+                RBRA    _MTG_GO, !Z
+                MOVE    MT32_TDEV, R5
+                MOVE    M2M$HYPERRAM, @R5
+                MOVE    MT32_SKIP, R5
+                MOVE    8, @R5                  ; from 512 KB on
+                MOVE    R0, R8
+                MOVE    CM32L_PCM_L, R9
+                MOVE    0x0300, R10             ; HyperRAM 0x600000: window 0x300
+                MOVE    8, R11
+                RSUB    MT32_TRY, 1
+                RBRA    _MTG_GO, C
+                MOVE    4, R4
+
+_MTG_GO         MOVE    M2M$RAMROM_DEV, R8      ; the module, then it may run
                 MOVE    PC_DEV_CTL, @R8
                 MOVE    M2M$RAMROM_4KWIN, R8
                 MOVE    0, @R8
-                XOR     R3, R3                  ; R3: bit 1 = the CM-32L
+                MOVE    R4, R3                  ; R3: bit 2 the effects, bit 1 the CM-32L
                 CMP     2, R1
                 RBRA    _MTG_RUN, !Z
-                MOVE    2, R3
+                OR      2, R3
 _MTG_RUN        MOVE    R3, @R2
                 OR      1, R3
                 MOVE    R3, @R2
@@ -1060,8 +1087,8 @@ _MTG_ERR        DECRB
 
 ; MT32_TRY: the first file of the list R9 that is there (entries: its path,
 ; its size in 64 KB units; 0 ends the list): R11 x 64 KB of it from the device
-; R8 into C_DEV_PC_MT32 from 4K-word window R10. Output: C=0 loaded, C=1 none
-; of them. R8..R12 changed.
+; R8 into the device MT32_TDEV from 4K-word window R10, from MT32_SKIP x 64 KB
+; of the file on. Output: C=0 loaded, C=1 none of them. R8..R12 changed.
 MT32_TRY        INCRB
                 MOVE    R8, R0                  ; R0: the device
                 MOVE    R9, R1                  ; R1: the list
@@ -1083,10 +1110,10 @@ _MTT_NONE       DECRB
                 OR      0x0004, SR              ; C=1
                 RET
 
-; MT32_FILE: loads the file R9 (its path) from the device R8 into C_DEV_PC_MT32
-; from 4K-word window R10 on: its first R11 x 64 KB; it must have exactly R12 x
-; 64 KB. Output: C=0 loaded, C=1 not (no file, another size, a read error).
-; R8..R11 changed.
+; MT32_FILE: loads the file R9 (its path) from the device R8 into the device
+; MT32_TDEV (C_DEV_PC_MT32 or M2M$HYPERRAM) from 4K-word window R10 on: R11 x 64
+; KB of it from MT32_SKIP x 64 KB on; it must have exactly R12 x 64 KB. Output:
+; C=0 loaded, C=1 not (no file, another size, a read error). R8..R11 changed.
 MT32_FILE       INCRB
                 MOVE    R10, R6                 ; R6: the window
                 MOVE    R11, R7                 ; R7: 64 KB units to load
@@ -1105,6 +1132,18 @@ MT32_FILE       INCRB
                 ADD     FAT32$FDH_SIZE_LO, R4
                 CMP     0, @R4
                 RBRA    _MTF_ERR, !Z
+                MOVE    MT32_SKIP, R4           ; from MT32_SKIP x 64 KB on
+                MOVE    @R4, R4
+                CMP     0, R4
+                RBRA    _MTF_GO, Z
+                MOVE    PC_ROM_FILE, R8
+                XOR     R9, R9
+                MOVE    R4, R10
+                SYSCALL(f32_fseek, 1)
+                CMP     0, R9
+                RBRA    _MTF_ERR, !Z
+_MTF_GO         MOVE    MT32_TDEV, R2           ; R2: the device to fill
+                MOVE    @R2, R2
 
                 AND     0xFFFD, SR              ; (SHL shifts X in)
                 SHL     3, R7                   ; R7: 4K-word windows left
@@ -1123,7 +1162,7 @@ _MTF_RD         MOVE    PC_ROM_FILE, R8
                 SWAP    R9, R9
                 OR      R9, R3
                 MOVE    M2M$RAMROM_DEV, R8      ; (the FAT32 routines use
-                MOVE    PC_DEV_MT32, @R8        ; devices of their own)
+                MOVE    R2, @R8                 ; devices of their own)
                 MOVE    M2M$RAMROM_4KWIN, R8
                 MOVE    R6, @R8
                 MOVE    R3, @R5++
@@ -1144,6 +1183,7 @@ _MTF_ERR        DECRB
 ; MT32_FILES: the ROMs by Munt's and ScummVM's names, then by the short ones
 MT32_PCM_L      .DW     MT32_PCM_A, 8, MT32_PCM, 8, CM32L_PCM_A, 16, 0
 MT32_CTRL_L     .DW     MT32_CTRL_A, 1, MT32_CTRL, 1, 0
+CM32L_PCM_L     .DW     CM32L_PCM_A, 16, CM32L_PCM, 16, 0
 CM32L_CTRL_L    .DW     CM32L_CTRL_A, 1, CM32L_CTRL, 1, 0
 MT32_PCM_A      .ASCII_W "/z486/MT32_PCM.ROM"
 CM32L_PCM_A     .ASCII_W "/z486/CM32L_PCM.ROM"
@@ -1152,6 +1192,7 @@ CM32L_CTRL_A    .ASCII_W "/z486/CM32L_CONTROL.ROM"
 MT32_CTRL       .ASCII_W "/z486/mt32ctrl.rom"
 CM32L_CTRL      .ASCII_W "/z486/cm32lctrl.rom"
 MT32_PCM        .ASCII_W "/z486/mt32pcm.rom"
+CM32L_PCM       .ASCII_W "/z486/cm32lpcm.rom"
 
 PC_BOOT1        .ASCII_W "/z486/boot1.rom"
 PC_W32ROM       .ASCII_W "/z486/w32i.rom"
@@ -1801,6 +1842,8 @@ BPT_SUM         .BLOCK  2                       ; its sums (bios_patch.asm)
 DAN_PEND        .BLOCK  4
 MT32_FAIL       .BLOCK  1                       ; MT32_CHECK: the choice whose load
                                                 ; failed (0: none)
+MT32_TDEV       .BLOCK  1                       ; MT32_FILE: the device it fills
+MT32_SKIP       .BLOCK  1                       ; MT32_FILE: 64 KB units to skip
 ; HDD_REM_FILE's and PREP_START's: the hard disk's path (the settings file's
 ; "hdd=")
 HDD_PATH_MAX    .EQU    160
@@ -1857,7 +1900,9 @@ HEAP            .BLOCK 1
 #else
 ; HEAP + MENU_HEAP_SIZE + HEAP_SIZE must stay below VAR$STACK_START -
 ; STACK_SIZE (check HEAP and VAR$STACK_START in m2m-rom.lis)
-HEAP_SIZE       .EQU 17626                      ; (17691 before MENU_HEAP_SIZE
+HEAP_SIZE       .EQU 17624                      ; (17626 before MT32_TDEV and
+                                                ; MT32_SKIP took two words: the same
+                                                ; end; 17691 before MENU_HEAP_SIZE
                                                 ; grew by 64 to 1984 and MT32_FAIL
                                                 ; took a word: the same end;
                                                 ; 17819 before MENU_HEAP_SIZE

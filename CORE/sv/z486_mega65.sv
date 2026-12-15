@@ -130,6 +130,13 @@ module z486_mega65 #(
     input  wire        mt32_roms_ok,       // the ROMs are in: the machine may run
     input  wire        mt32_cm,            // the module: 0 the MT-32, 1 the CM-32L (set by QNICE
                                            // with the control ROM, while mt32_roms_ok is 0)
+    input  wire        mt32_sfx,           // the CM-32L's sound effects are in HyperRAM 0x600000
+    // the MT-32's HyperRAM reads (mega65.vhd mt32_hrarb; clk_sys): one 64-bit word at a time
+    output wire        mt32_hr_req,        // held until mt32_hr_acc
+    output wire [19:0] mt32_hr_addr,       // HyperRAM, 64-bit words
+    input  wire        mt32_hr_acc,
+    input  wire        mt32_hr_val,        // the word is on mt32_hr_data (a pulse)
+    input  wire [63:0] mt32_hr_data,
 
     input  wire        cpu_slow,           // the CPU at 33 MHz (z486's throttle), else full speed
     input  wire        video_f60,          // every VGA mode retimed to 60 Hz (MiSTer's default);
@@ -185,6 +192,7 @@ module z486_mega65 #(
     output wire [47:0] dbg_pic,            // the PICs: IRR, ISR, IMR of the master, the slave
     output wire [15:0] dbg_irq,            // the IRQ lines into them
     output wire [15:0] dbg_mt32,           // the MT-32's state (mt32_z486.sv status; clk_mt32)
+    output wire [31:0] dbg_mt32_diag,      // its engine's frames repeated, ticks dropped (clk_audio)
     output wire [15:0] dbg_ps2,            // the 8042: IRQs, output buffer, enables, states
     output wire [15:0] dbg_ps2_fifo,       // the bytes in its mouse and keyboard FIFOs
     output wire [15:0] dbg_inta_bad,       // INTAs the PIC acknowledged with another vector
@@ -967,6 +975,12 @@ mt32_z486 mt32 (
     .reset      (mt32_reset),
     .hold       (mt32_hold),
     .cm_mode    (mt32_cm),
+    .sfx_ok     (mt32_sfx),
+    .hr_req     (mt32_hr_req),
+    .hr_addr    (mt32_hr_addr),
+    .hr_acc     (mt32_hr_acc),
+    .hr_val     (mt32_hr_val),
+    .hr_data    (mt32_hr_data),
     .run        (mt32_run),
     .midi_tx    (mpu_tx),
     .crom_valid (mt32_ld_valid && mt32_ld_crom),
@@ -978,7 +992,8 @@ mt32_z486 mt32 (
     .pcm_wd     (mt32_ld_data),
     .audio_l    (mt32_l),
     .audio_r    (mt32_r),
-    .status     (dbg_mt32)
+    .status     (dbg_mt32),
+    .diag       (dbg_mt32_diag)
 );
 
 // ------------------------------------------------------------------------------------------

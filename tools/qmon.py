@@ -623,8 +623,14 @@ def mt32_state():
     flags = [n for b, n in ((14, "booted"), (13, "turbo boot"), (12, "HALTED"),
                             (11, "UNIMPLEMENTED OPCODE"), (10, "WATCHDOG RESET"),
                             (9, "MIDI byte lost"), (8, "has made a sound")) if v >> b & 1]
-    return "%s: CPU %s; %s; %d MIDI bytes received (mod 256)" % (
+    line = "%s: CPU %s; %s; %d MIDI bytes received (mod 256)" % (
         name, "running" if v >> 15 & 1 else "in reset", ", ".join(flags) or "-", v & 0xFF)
+    if ok >> 1 & 1:
+        line += "; sound effects %s" % ("in HyperRAM" if ok >> 2 & 1 else "NOT loaded (silent)")
+    rep, drop = dump(0x8057, 0x8058)
+    if rep is not None and rep != 0xEEEE:
+        line += "; engine: %d frames repeated, %d ticks dropped" % (rep, drop)
+    return line
 
 
 def iotrace(opts):

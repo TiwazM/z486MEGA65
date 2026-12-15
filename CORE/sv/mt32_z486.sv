@@ -63,6 +63,15 @@ module mt32_z486 #(
     input  wire        reset,          // the core's reset (clk_sys): everything
     input  wire        hold,           // clk_sys: the machine in reset, the ROM fill paths not
     input  wire        cm_mode,        // clk_sys: 1 = the CM-32L; changes only while `hold` is up
+    input  wire        sfx_ok,         // clk_sys: the PCM ROM's second half is in HyperRAM
+
+    // the PCM ROM's second half from HyperRAM (clk_sys; mega65.vhd mt32_hrarb): one 64-bit word
+    // of four PCM words at a time, the ROM's words {ROM[2a+1], ROM[2a]} as the loader wrote them
+    output logic       hr_req,         // held until hr_acc
+    output logic [19:0] hr_addr,       // HyperRAM, 64-bit words: 0xC0000 + the line
+    input  wire        hr_acc,
+    input  wire        hr_val,         // the word is on hr_data (a pulse)
+    input  wire [63:0] hr_data,
 
     input  wire        run,            // clk_sys: the MT-32 is there and its ROMs are in
     input  wire        midi_tx,        // the MPU-401's MIDI out (any clock: synchronized here)
@@ -85,7 +94,10 @@ module mt32_z486 #(
     // clk_ctrl, quasi-static: [15] the CPU runs, [14] it drew the sign-on, [13] turbo boot,
     // [12] halt, [11] unimplemented opcode, [10] watchdog reset (sticky), [9] a MIDI byte lost,
     // [8] a sample other than 0 since the release, [7:0] MIDI bytes received (mod 256)
-    output wire [15:0] status
+    output wire [15:0] status,
+    // clk_root, quasi-static: [15:0] engine frames repeated (a tick late), [31:16] ticks dropped
+    // (mt32_la32's counters since the machine's start)
+    output wire [31:0] diag
 );
 
     // =========================================================================
@@ -437,6 +449,14 @@ module mt32_z486 #(
     // in order, valid until popped): a read takes two clocks (the RAM's address and output
     // registers), answers queue in four entries; a request is taken while the queue has room
     // for it and the reads in flight.
+    //
+    // The CM-32L's second 512 KB (word address bit 18: its sound effects) come from HyperRAM
+    // 0x600000 through a cache of four lines of four words (direct mapped by word address bits
+    // 3:2): a request there that misses waits (pcm_req_ready low) while the line is fetched,
+    // so the answers stay in order. The wrapper's own word cache sits in front of this one.
+    // Without sfx_ok (the half not loaded) those words are 0000, silence in the LA32's log
+    // format. A fetch that gets no answer within 4096 clocks (167 us: HyperRAM reset under it)
+    // fills its line with silence.
     wire        creq_v, crsp_p;
     logic       creq_r;
     wire [23:0] caddr;
@@ -447,15 +467,32 @@ module mt32_z486 #(
     wire  [2:0]  rq_n = rq_wp - rq_rp;
     wire         crsp_v = (rq_n != 3'd0);
     wire  [15:0] crsp_d = rq[rq_rp[1:0]];
-    always_comb creq_r = (rq_n + {2'b0, rd1} + {2'b0, rd2}) < 3'd3;   // one more fits
-    // the CM-32L's second 512 KB (word address bit 18) is not here yet: 0000, silence
+
+    (* ASYNC_REG = "TRUE" *) logic [1:0] sfx_rs;
+    always_ff @(posedge clk_root) sfx_rs <= {sfx_rs[0], sfx_ok};
+    wire sfx_r = sfx_rs[1];
+
+    logic [63:0] lc_data [0:3];
+    logic [14:0] lc_tag  [0:3];              // word address bits 18:4
+    logic [3:0]  lc_val;
+    wire  [1:0]  lc_ix   = caddr[3:2];
+    wire         c_hi    = caddr[18];
+    wire         lc_hit  = lc_val[lc_ix] && (lc_tag[lc_ix] == caddr[18:4]);
+    wire         c_wait  = creq_v && c_hi && sfx_r && !lc_hit;    // a line to fetch first
+    always_comb creq_r = ((rq_n + {2'b0, rd1} + {2'b0, rd2}) < 3'd3) && !c_wait;
+    wire  [63:0] lc_line = lc_data[lc_ix];
+    wire  [15:0] lc_raw  = lc_line[16 * caddr[1:0] +: 16];       // {ROM[2a+1], ROM[2a]}
+
     logic        hi1;
+    logic [15:0] lw1;
     always_ff @(posedge clk_root) begin       // the RAM: address and output registers
         if (creq_v && creq_r) begin
             pcm_q1 <= pcm[caddr[17:0]];
-            hi1    <= caddr[18];
+            hi1    <= c_hi;
+            lw1    <= sfx_r ? {lc_raw[7], lc_raw[14], lc_raw[6:0], lc_raw[13:8], lc_raw[15]}
+                            : 16'h0000;       // the engine's bit order, as at the RAM's write
         end
-        pcm_q2 <= hi1 ? 16'h0000 : pcm_q1;
+        pcm_q2 <= hi1 ? lw1 : pcm_q1;
     end
     always_ff @(posedge clk_root) begin
         if (root_rst) begin
@@ -468,10 +505,69 @@ module mt32_z486 #(
         end
     end
 
+    // the line fetch (clk_root): a toggle into clk_sys with the line's address held, the word
+    // back by a toggle with the data held in clk_sys
+    logic        hf_busy, hf_req_t;
+    logic [16:0] hf_line;                    // word address bits 18:2
+    logic [11:0] hf_tmo;
+    logic        hf_ack_t;                   // clk_sys
+    logic [63:0] hf_data;                    // clk_sys, stable once hf_ack_t has turned
+    (* ASYNC_REG = "TRUE" *) logic [1:0] hf_ack_s;
+    always_ff @(posedge clk_root) begin
+        hf_ack_s <= {hf_ack_s[0], hf_ack_t};
+        if (root_rst) begin
+            hf_busy <= 1'b0; lc_val <= 4'd0;
+            hf_req_t <= hf_ack_s[1];         // no request in flight
+        end else if (!hf_busy) begin
+            if (c_wait) begin
+                hf_busy  <= 1'b1;
+                hf_line  <= caddr[18:2];
+                hf_req_t <= ~hf_req_t;
+                hf_tmo   <= 12'd0;
+            end
+        end else if (hf_ack_s[1] == hf_req_t || hf_tmo == 12'hFFF) begin
+            lc_data[hf_line[1:0]] <= (hf_ack_s[1] == hf_req_t) ? hf_data : 64'd0;
+            lc_tag[hf_line[1:0]]  <= hf_line[16:2];
+            lc_val[hf_line[1:0]]  <= 1'b1;
+            hf_busy <= 1'b0;
+        end else
+            hf_tmo <= hf_tmo + 12'd1;
+    end
+
+    // clk_sys: the request to the arbiter, the word back. Reset with the machine (mach_rst,
+    // as the clk_root half): while it is held both halves follow each other (req = ack), so
+    // no stale word meets a later fetch; a word still on its way then is dropped
+    (* ASYNC_REG = "TRUE" *) logic [1:0] hf_req_s;
+    logic hf_req_d, hf_wait;
+    always_ff @(posedge clk_sys) begin
+        hf_req_s <= {hf_req_s[0], hf_req_t};
+        hf_req_d <= hf_req_s[1];
+        if (mach_rst) begin
+            hr_req <= 1'b0; hf_wait <= 1'b0;
+            hf_ack_t <= hf_req_s[1];
+        end else begin
+            if (hf_req_s[1] != hf_req_d) begin           // a line: HyperRAM 0x600000 + its offset
+                hr_req  <= 1'b1;
+                hr_addr <= 20'hC0000 + {4'd0, hf_line[15:0]};
+            end
+            if (hr_req && hr_acc) begin
+                hr_req  <= 1'b0;
+                hf_wait <= 1'b1;
+            end
+            if (hf_wait && hr_val) begin
+                hf_data  <= hr_data;
+                hf_wait  <= 1'b0;
+                hf_ack_t <= hf_req_s[1];
+            end
+        end
+    end
+
     // =========================================================================
     // The LA32, the reverb and the instrument's mix (mt32_la32 around mt32-hdl's chips)
     // =========================================================================
     wire signed [15:0] mix_l, mix_r;
+    wire        [15:0] d_tick_drop, d_frame_rep;
+    assign diag = {d_tick_drop, d_frame_rep};
 
     mt32_la32 #(
         .GEN2     (1'b0),            // the first-generation board (v1.07), or by cm_mode the
@@ -495,8 +591,8 @@ module mt32_z486 #(
         .pcm_resp_pop  (crsp_p),
         .out_valid (out_valid),
         .mix_l (mix_l), .mix_r (mix_r),
-        .dbg_wfifo_ovf (), .dbg_st_reads (), .dbg_st_dry (), .dbg_tick_drop (),
-        .dbg_race_retry(), .dbg_ev_cancel(), .dbg_live (), .dbg_frame_rep (),
+        .dbg_wfifo_ovf (), .dbg_st_reads (), .dbg_st_dry (), .dbg_tick_drop (d_tick_drop),
+        .dbg_race_retry(), .dbg_ev_cancel(), .dbg_live (), .dbg_frame_rep (d_frame_rep),
         .dbg_rep_max (), .dbg_tick_defer(), .dbg_stuck_dur (), .dbg_stuck_slot(),
         .dbg_stuck_pith(), .dbg_stuck_ep (), .dbg_busy ()
     );

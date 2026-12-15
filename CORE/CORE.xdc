@@ -56,6 +56,8 @@ set_max_delay -datapath_only 20.000 -from [get_clocks pc_audio_clk] -to [get_clo
 set_max_delay -datapath_only 15.000 -from [get_clocks mt32_clk]     -to [get_clocks main_clk]
 set_max_delay -datapath_only 15.000 -from [get_clocks main_clk]     -to [get_clocks mt32_clk]
 set_max_delay -datapath_only 20.000 -from [get_clocks mt32_clk]     -to [get_clocks qnice_clk]
+## the MT-32 engine's counters (mega65.vhd i_cdc_mt32_diag: cdc_stable, quasi-static) to QNICE
+set_max_delay -datapath_only 20.000 -from [get_clocks pc_audio_clk] -to [get_clocks qnice_clk]
 
 ## M2M-UPSTREAM rtg-framebuffer (Megamiga's rule for its RTG registers): z486's SVGA framebuffer
 ## descriptor (z486_mega65.sv, main clock) drives ascal's framebuffer-mode inputs, which ascal

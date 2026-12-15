@@ -15,6 +15,11 @@ module tb_mt32;
 
     logic        reset = 1;
     logic        hold = 0;
+    logic        sfx_ok = 0;
+    wire         hr_req;
+    wire  [19:0] hr_addr;
+    logic        hr_acc = 0, hr_val = 0;
+    logic [63:0] hr_data;
     logic        midi_tx = 1;
     logic        crom_valid = 0;
     logic [14:0] crom_addr;
@@ -27,7 +32,9 @@ module tb_mt32;
 
     mt32_z486 dut (
         .clk_ctrl(clk_ctrl), .clk_root(clk_root), .clk_sys(clk_sys), .reset(reset),
-        .hold(hold), .cm_mode(1'b0),
+        .hold(hold), .cm_mode(1'b0), .sfx_ok(sfx_ok),
+        .hr_req(hr_req), .hr_addr(hr_addr), .hr_acc(hr_acc), .hr_val(hr_val), .hr_data(hr_data),
+        .diag(),
         .run(1'b0), .midi_tx(midi_tx),
         .crom_valid(crom_valid), .crom_ready(crom_ready),
         .crom_addr(crom_addr), .crom_data(crom_data),
@@ -41,6 +48,33 @@ module tb_mt32;
         if (cond) $display("ok   %s", what);
         else begin $display("FAIL %s", what); fails++; end
     endtask
+
+    // HyperRAM 0x600000.. holds the PCM ROM's second half: word n (n = 0x40000..) raw is
+    // n[15:0] ^ A55A; a 64-bit word holds four, the lowest address in the low 16 bits
+    function automatic logic [15:0] raw_w(input logic [18:0] n);
+        return n[15:0] ^ 16'hA55A;
+    endfunction
+    function automatic logic [15:0] shuf(input logic [15:0] w);
+        return {w[7], w[14], w[6:0], w[13:8], w[15]};
+    endfunction
+    int hr_reads = 0;
+    initial begin : hyperram    // accepts after 0..4 clocks, answers after 5..45 more
+        forever begin
+            @(posedge clk_sys);
+            if (hr_req) begin
+                logic [19:0] a;
+                logic [18:0] n0;
+                repeat ($urandom_range(0, 4)) @(posedge clk_sys);
+                a = hr_addr;
+                hr_acc <= 1'b1; @(posedge clk_sys); hr_acc <= 1'b0;
+                repeat ($urandom_range(5, 45)) @(posedge clk_sys);
+                n0 = 19'h40000 + {1'b0, a[15:0], 2'b00};
+                hr_data <= {raw_w(n0 + 3), raw_w(n0 + 2), raw_w(n0 + 1), raw_w(n0)};
+                hr_val  <= 1'b1; @(posedge clk_sys); hr_val <= 1'b0;
+                hr_reads++;
+            end
+        end
+    end
 
     // one ROM word through the loader's handshake (clk_sys)
     task automatic crom_write(input [14:0] a, input [15:0] d);
@@ -170,6 +204,65 @@ module tb_mt32;
                 end
             end
             check(taken == 4, "the fourth request taken after a pop");
+        end
+        release dut.creq_v; release dut.caddr; release dut.crsp_p;
+
+        // the CM-32L's second half from HyperRAM: lines of four words fetched on a miss, the
+        // answers in order among the block RAM's, the engine's bit order; popped at once
+        begin
+            logic [18:0] seq [12] = '{19'h40000, 19'h40001, 19'h00000, 19'h40005, 19'h7FFFF,
+                                      19'h40002, 19'h12345, 19'h40003, 19'h7FFFC, 19'h41000,
+                                      19'h40004, 19'h00001};
+            logic [15:0] got [$];
+            int taken = 0, reads0;
+            sfx_ok = 1;
+            repeat (4) @(posedge clk_root);
+            reads0 = hr_reads;
+            force dut.caddr  = req_a;
+            force dut.crsp_p = 1'b1;
+            fork
+                begin : rx
+                    forever begin
+                        @(posedge clk_root);
+                        if (dut.crsp_v) got.push_back(dut.crsp_d);
+                    end
+                end
+            join_none
+            for (int t = 0; t < 4000 && taken < 12; t++) begin
+                bit go;
+                @(negedge clk_root);
+                force dut.creq_v = 1'b1;
+                req_a = {5'd0, seq[taken]};
+                #1 go = dut.creq_r;
+                @(posedge clk_root);
+                if (go) taken++;
+            end
+            @(negedge clk_root);
+            force dut.creq_v = 1'b0;
+            repeat (10) @(posedge clk_root);
+            disable rx;
+            check(taken == 12, $sformatf("twelve requests taken (%0d)", taken));
+            check(got.size() == 12, $sformatf("twelve answers (%0d)", got.size()));
+            for (int i = 0; i < 12 && i < got.size(); i++) begin
+                logic [15:0] want;
+                want = seq[i][18] ? shuf(raw_w(seq[i])) : dut.pcm[seq[i][17:0]];
+                check(got[i] == want, $sformatf("answer %0d at %05X = %04X (%04X)", i, seq[i],
+                                                want, got[i]));
+            end
+            // lines 40000, 40004, 7FFFC, 41000 missed; 40001/2/3 and 7FFFF in them hit
+            check(hr_reads - reads0 == 4, $sformatf("four lines fetched (%0d)", hr_reads - reads0));
+
+            // not loaded: the second half answers silence and fetches nothing
+            sfx_ok = 0;
+            repeat (4) @(posedge clk_root);
+            reads0 = hr_reads; got.delete();
+            @(negedge clk_root);
+            req_a = {5'd0, 19'h55550};
+            force dut.creq_v = 1'b1;
+            @(posedge clk_root); @(negedge clk_root);
+            force dut.creq_v = 1'b0;
+            repeat (6) @(posedge clk_root);
+            check(hr_reads == reads0, "without the half loaded nothing is fetched");
         end
         release dut.creq_v; release dut.caddr; release dut.crsp_p;
 

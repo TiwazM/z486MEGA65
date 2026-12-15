@@ -288,8 +288,9 @@ under the names Munt and ScummVM use:
 - `MT32_PCM.ROM`: the PCM ROM (512 KB)
 - `CM32L_CONTROL.ROM`: for the CM-32L (below), its control ROM, version 1.02
   (64 KB)
-- `CM32L_PCM.ROM` (1 MB) serves instead of `MT32_PCM.ROM`: its first half is
-  the same
+- `CM32L_PCM.ROM`: the CM-32L's PCM ROM (1 MB). Its first half is the MT-32's
+  (it serves instead of `MT32_PCM.ROM`), its second half holds the CM-32L's
+  sound effects
 
 (The short names of the first MT-32 builds, `mt32ctrl.rom`, `mt32pcm.rom` and
 `cm32lctrl.rom`, work too.)
@@ -314,9 +315,12 @@ same model of Rollin' Llama's runs both, its two boards in one (the CPU's
 second-generation settings, the LA32 and the reverb switch with it). A change
 takes effect at once: the core holds the module, loads the other control ROM
 (a second or two) and lets it boot again, so a game's uploaded instruments are
-gone: restart the game. The CM-32L's PCM ROM is 1 MB; its first half is the
-MT-32's PCM ROM, its second half (the sound effects) is not loaded yet,
-so those sounds are silent for now.
+gone: restart the game. The CM-32L's PCM ROM is 1 MB: its first half is the
+MT-32's, in block RAM; its second half, the sound effects, goes into HyperRAM
+the first time the CM-32L starts (a few seconds) and is read from there
+through a small cache. Without `CM32L_PCM.ROM` those effects are silent.
+`tools/cm32test.py` writes `CM32TEST.MID`, which plays every key of the
+effects on channel 10: an MT-32 stays silent there, a CM-32L barks.
 
 Below it, "MT-32 volume" sets the MT-32's level in the output: "Full",
 "-6 dB" (the default) or "-12 dB". The Sound Blaster's mixer doesn't change it,
@@ -402,8 +406,7 @@ its frames to the network; here the core does that itself.
 - Windows draws the mouse pointer itself (the ET4000AX has no hardware
   cursor), so it can flicker when the picture under it changes.
 - The MT-32 (control ROM 1.07) and the CM-32L (1.02) only, no other control
-  ROM versions; the CM-32L's sound effects (the second half of its PCM ROM)
-  are silent yet. The MT-32's LCD messages (games print some) are not shown.
+  ROM versions. The MT-32's LCD messages (games print some) are not shown.
 - The MPU-401 at 330h (from z486_MiSTer) has UART mode only, as most games
   use it; software that needs the MPU's intelligent mode finds no MPU.
 - The NE2000 receives frames to its own address and broadcasts: no multicast
