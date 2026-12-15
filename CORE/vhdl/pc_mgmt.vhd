@@ -44,7 +44,8 @@
 --     never there, reads cylinder FFFFh: the BIOS's probe takes it as absent). Request 100 (a
 --     command): EC IDENTIFY, 20/21 reads and 30/31 writes one sector per block, C4/C5 (READ and
 --     WRITE MULTIPLE) as many as C6 (SET MULTIPLE MODE) set: 1, 2, 4, 8 or 16 (IDENTIFY word
---     47: 16 at most; word 59 the setting; 1 until C6, after a PC restart and a disk change),
+--     47: 16 at most; word 59 the setting; 16 until C6, after a PC restart and a disk change;
+--     C6 with 0 turns block mode off: word 59 0000h, C4/C5 aborted until the next C6),
 --     a command's last block what is left. The no-data commands, anything else aborted (error
 --     04h). Request 101: the CPU has the block, the next one follows. Data goes into ide.v's
 --     buffer before the registers that announce it (no RDP: ide.v never stalls the CPU); a
@@ -279,7 +280,11 @@ architecture synthesis of pc_mgmt is
          when 53     => return x"0007";
          when 60 | 100 => return std_logic_vector(t(15 downto 0));
          when 61 | 101 => return std_logic_vector(t(31 downto 16));
-         when 59     => return x"01" & "000" & std_logic_vector(m);   -- multiple: the setting
+         when 59     =>                                -- multiple: the setting (0: off)
+            if m = 0 then
+               return x"0000";
+            end if;
+            return x"01" & "000" & std_logic_vector(m);
          when 65 to 68 => return x"0078";
          when 80     => return x"007E";
          when 82 | 85 => return x"4200";
@@ -440,7 +445,7 @@ architecture synthesis of pc_mgmt is
    signal i_cnt       : unsigned(7 downto 0) := (others => '0');   -- sectors left; 0 = 256
    signal i_lo        : std_logic_vector(7 downto 0) := (others => '0');
    -- block mode: the sectors per block of READ/WRITE MULTIPLE (SET MULTIPLE MODE: 1, 2, 4, 8,
-   -- 16), this command's (1 for READ/WRITE SECTORS), the current block's (the last block: what
+   -- 16; 0 = off), this command's (1 for READ/WRITE SECTORS), the current block's (the last block: what
    -- is left) and how many of them are done; S_HR_SKIP's words to go.
    -- The default is 16, as IDENTIFY word 59 says: OS/2's IBM1S506 sends no SET MULTIPLE MODE,
    -- it takes the setting the drive reports (QEMU's drives start with 16 as well).
@@ -1206,8 +1211,9 @@ begin
                i_chead <= unsigned(t_dh(3 downto 0));
                i_ccyl  <= unsigned(t_cyl);
                i_cnt <= unsigned(t_cnt);
-               if t_dh(4) = '1' or h_present = '0' then
-                  w_err <= x"04";                    -- the slave, or no disk: aborted
+               if t_dh(4) = '1' or h_present = '0' or
+                  ((t_cmd = x"C4" or t_cmd = x"C5") and m_blk = 0) then
+                  w_err <= x"04";                    -- the slave, no disk, or block mode off: aborted
                   w_st  <= x"45";
                else
                   case t_cmd is
@@ -1238,12 +1244,9 @@ begin
                         i_act <= '1';
                         w_blk <= "000" & std_logic_vector(v_bt);
                         w_st  <= x"58";              -- DRQ, no interrupt
-                     when x"C6" =>                   -- SET MULTIPLE MODE: 1, 2, 4, 8, 16 (0 as 1)
+                     when x"C6" =>                   -- SET MULTIPLE MODE: 1, 2, 4, 8, 16 (0: off)
                         case t_cnt is
-                           when x"00" | x"01" =>
-                              m_blk <= "00001";
-                              w_st  <= x"54";
-                           when x"02" | x"04" | x"08" | x"10" =>
+                           when x"00" | x"01" | x"02" | x"04" | x"08" | x"10" =>
                               m_blk <= unsigned(t_cnt(4 downto 0));
                               w_st  <= x"54";
                            when others =>

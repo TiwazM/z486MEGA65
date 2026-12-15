@@ -798,6 +798,25 @@ module tb_ide #(
         wait_ready(st);
         check(id[59] == 16'h0101, $sformatf("IDENTIFY after SET MULTIPLE 1: the setting %04x", id[59]));
         read_multiple(39200, 3, 1);
+        // SET MULTIPLE 0 turns block mode off: word 59 0000h, READ/WRITE MULTIPLE aborted
+        set_multiple(0, 1);
+        outb(16'h1f6, 8'ha0);
+        outb(16'h1f7, 8'hec);
+        wait_drq("IDENTIFY");
+        for (k = 0; k < 256; k++) inw(id[k]);
+        wait_ready(st);
+        check(id[59] == 16'h0000, $sformatf("IDENTIFY after SET MULTIPLE 0: the setting %04x", id[59]));
+        for (k = 0; k < 2; k++) begin
+            outb(16'h1f2, 8'd4); outb(16'h1f3, 8'h00); outb(16'h1f4, 8'h9c);
+            outb(16'h1f5, 8'h00); outb(16'h1f6, 8'he0);
+            outb(16'h1f7, k ? 8'hc5 : 8'hc4);
+            wait_ready(st);
+            inb(16'h1f1, er);
+            check((st & 8'h09) == 8'h01 && er == 8'h04,
+                  $sformatf("  %s with block mode off: status %02x, error %02x (aborted)",
+                            k ? "WRITE MULTIPLE" : "READ MULTIPLE", st, er));
+        end
+        read_sectors(8'h20, 39300, 2);              // READ SECTORS still runs
         // only 1, 2, 4, 8, 16 are taken; 16 shows in IDENTIFY word 59
         set_multiple(3, 0);
         set_multiple(32, 0);
