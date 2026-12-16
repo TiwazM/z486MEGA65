@@ -18,6 +18,7 @@
 # two bits (G_ECC_INJ2: those copies fail and come again fresh from the card).
 # SLOT=1 CARD0=0 run_disks.sh tb_ide: the image on the back card, no card in the bottom tray
 # (tb_ide only; CARD1=0 the other way round).
+# RAND=n SEED=s run_disks.sh tb_ide: n commands of a random mix at the end (tb_ide's RAND).
 # GAP=n run_disks.sh tb_ide: pc_mgmt's hr_gap_i, the least time before a read sector's DRQ and
 # interrupt in 32 clocks (default 29 as in mega65.vhd; 0: none, the timing of issue 7).
 # disk_sd's ring FIFO is XPM's (xpm_fifo_async): xelab takes -L xpm and glbl.
@@ -41,6 +42,8 @@ slots=""
 [[ -n "$SLOT" ]] && slots="$slots -generic_top SLOT=$SLOT"
 [[ -n "$CARD0" ]] && slots="$slots -generic_top CARD0=$CARD0"
 [[ -n "$CARD1" ]] && slots="$slots -generic_top CARD1=$CARD1"
+[[ -n "$RAND" ]] && slots="$slots -generic_top RAND=$RAND"
+[[ -n "$SEED" ]] && slots="$slots -generic_top SEED=$SEED"
 mkdir -p "$root/CORE/sim/build"
 
 # sdhost.vhd holds the package and the controller: only the package is needed

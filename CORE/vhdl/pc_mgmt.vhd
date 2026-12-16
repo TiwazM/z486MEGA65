@@ -42,11 +42,16 @@
 --     translated geometry is this one, by CHS: (cylinder * 16 + head) * 63 + sector - 1, and
 --     the task file counts sector, head and cylinder on. Request 110 (reset): the task file with BSY, then ready (the slave,
 --     never there, reads cylinder FFFFh: the BIOS's probe takes it as absent). Request 100 (a
---     command): EC IDENTIFY, 20/21/C4 reads, 30/31/C5 writes one sector per block (IDENTIFY
---     says one sector per multiple block, C6 accepts 0 and 1), the no-data commands, anything
---     else aborted (error 04h). Request 101: the CPU has the block, the next one follows. Data
---     goes into ide.v's buffer before the registers that announce it (no RDP: ide.v never
---     stalls the CPU).
+--     command): EC IDENTIFY, 20/21 reads and 30/31 writes one sector per block, C4/C5 (READ and
+--     WRITE MULTIPLE) as many as C6 (SET MULTIPLE MODE) set: 1, 2, 4, 8 or 16 (IDENTIFY word
+--     47: 16 at most; word 59 the setting; 16 until C6, after a PC restart and a disk change;
+--     C6 with 0 turns block mode off: word 59 0000h, C4/C5 aborted until the next C6),
+--     a command's last block what is left. The no-data commands, anything else aborted (error
+--     04h). Request 101: the CPU has the block, the next one follows. Data goes into ide.v's
+--     buffer before the registers that announce it (no RDP: ide.v never stalls the CPU); a
+--     block's sectors go there one after the other (ide.v's buffer holds 32), and one DRQ and
+--     interrupt announce them all: a 116-sector read is 8 interrupts with 16 a block, not 116
+--     (OS/2 Warp 4.52 nests its disk interrupts when they come close together, see hr_gap_i).
 --   * The CD-ROM drive (pc_cdrom.vhd, the second channel's ide.v at F1xx): it asks for the bus
 --     when it has work, and gets it in S_IDLE when nothing else is waiting (S_CD): then its bus
 --     accesses, its sector requests (unit 3) and its sector buffer reads go out instead of
@@ -241,7 +246,8 @@ architecture synthesis of pc_mgmt is
    -- IDENTIFY DEVICE (ide.cpp's, for a raw image of t sectors; c cylinders of 16 heads x 63
    -- sectors, at most 16383)
    constant C_MODEL : string(1 to 40) := "z486 MEGA65 hard disk                   ";
-   function ident(k : natural; t : unsigned(31 downto 0); c : unsigned(13 downto 0))
+   function ident(k : natural; t : unsigned(31 downto 0); c : unsigned(13 downto 0);
+                  m : unsigned(4 downto 0))
       return std_logic_vector is
       variable chs : unsigned(23 downto 0);                       -- c * 1008
    begin
@@ -266,7 +272,7 @@ architecture synthesis of pc_mgmt is
          when 27 to 46 =>                               -- the model, first character high
             return std_logic_vector(to_unsigned(character'pos(C_MODEL(2 * (k - 27) + 1)), 8)) &
                    std_logic_vector(to_unsigned(character'pos(C_MODEL(2 * (k - 27) + 2)), 8));
-         when 47     => return x"8001";                -- one sector per multiple block
+         when 47     => return x"8010";                -- 16 sectors per multiple block at most
          when 48     => return x"0001";                -- 32-bit I/O
          when 49     => return x"0200";                -- LBA
          when 50     => return x"4001";
@@ -274,7 +280,11 @@ architecture synthesis of pc_mgmt is
          when 53     => return x"0007";
          when 60 | 100 => return std_logic_vector(t(15 downto 0));
          when 61 | 101 => return std_logic_vector(t(31 downto 16));
-         when 59     => return x"0101";                -- multiple: 1
+         when 59     =>                                -- multiple: the setting (0: off)
+            if m = 0 then
+               return x"0000";
+            end if;
+            return x"01" & "000" & std_logic_vector(m);
          when 65 to 68 => return x"0078";
          when 80     => return x"007E";
          when 82 | 85 => return x"4200";
@@ -284,6 +294,15 @@ architecture synthesis of pc_mgmt is
          when others => return x"0000";
       end case;
    end function ident;
+
+   -- the sectors of a command's next block: bs a block, or what is left (cnt; 0 = 256)
+   function blk_of(bs : unsigned(4 downto 0); cnt : unsigned(7 downto 0)) return unsigned is
+   begin
+      if cnt /= 0 and cnt < bs then
+         return cnt(4 downto 0);
+      end if;
+      return bs;
+   end function blk_of;
 
    type t_state is (
       S_START,
@@ -299,7 +318,7 @@ architecture synthesis of pc_mgmt is
       S_IDE_RST1, S_IDE_RST2,
       S_IDE_CMD1, S_IDE_CMD2, S_IDE_CMD3, S_IDE_CMD,
       S_IDE_IDENT,
-      S_HR_SD, S_HR_STREAM, S_HR_CHK, S_HR_REGS, S_FD_CHK,
+      S_HR_SD, S_HR_STREAM, S_HR_CHK, S_HR_SKIP, S_HR_REGS, S_FD_CHK,
       S_HW_BLOCK, S_HW_POP, S_HW_SD, S_HW_DONE,
       S_PHY_CHS, S_PHY_ASK, S_PHY_WAIT,
       S_PHY_F8, S_PHY_F9, S_PHY_F10, S_PHY_F11, S_PHY_F12,
@@ -425,6 +444,16 @@ architecture synthesis of pc_mgmt is
    signal i_ccyl      : unsigned(15 downto 0) := (others => '0');
    signal i_cnt       : unsigned(7 downto 0) := (others => '0');   -- sectors left; 0 = 256
    signal i_lo        : std_logic_vector(7 downto 0) := (others => '0');
+   -- block mode: the sectors per block of READ/WRITE MULTIPLE (SET MULTIPLE MODE: 1, 2, 4, 8,
+   -- 16; 0 = off), this command's (1 for READ/WRITE SECTORS), the current block's (the last block: what
+   -- is left) and how many of them are done; S_HR_SKIP's words to go.
+   -- The default is 16, as IDENTIFY word 59 says: OS/2's IBM1S506 sends no SET MULTIPLE MODE,
+   -- it takes the setting the drive reports (QEMU's drives start with 16 as well).
+   signal m_blk       : unsigned(4 downto 0) := "10000";
+   signal i_bs        : unsigned(4 downto 0) := "00001";
+   signal i_bt        : unsigned(4 downto 0) := "00001";
+   signal i_bk        : unsigned(4 downto 0) := "00000";
+   signal s_cnt       : unsigned(11 downto 0) := (others => '0');
 
    function bcd_dow(dow : std_logic_vector(7 downto 0)) return std_logic_vector is
       -- the MEGA65's 0 = Monday .. 6 = Sunday to the CMOS's 1 = Sunday .. 7 = Saturday
@@ -534,6 +563,8 @@ begin
       variable v_chs  : unsigned(25 downto 0);
       variable v_l    : unsigned(27 downto 0);
       variable v_left : unsigned(7 downto 0);
+      variable v_bs   : unsigned(4 downto 0);
+      variable v_bt   : unsigned(4 downto 0);
       variable v_sum  : natural range 0 to 65535;
    begin
       if rising_edge(clk_i) then
@@ -775,6 +806,7 @@ begin
                   h_present <= m_dst(119);
                   h_total   <= unsigned(m_dst(117 downto 86));
                   i_act     <= '0';
+                  m_blk     <= "10000";
                   state     <= S_HDD_MNT;
                elsif ide_request_i = "110" then
                   i_act  <= '0';
@@ -1179,8 +1211,9 @@ begin
                i_chead <= unsigned(t_dh(3 downto 0));
                i_ccyl  <= unsigned(t_cyl);
                i_cnt <= unsigned(t_cnt);
-               if t_dh(4) = '1' or h_present = '0' then
-                  w_err <= x"04";                    -- the slave, or no disk: aborted
+               if t_dh(4) = '1' or h_present = '0' or
+                  ((t_cmd = x"C4" or t_cmd = x"C5") and m_blk = 0) then
+                  w_err <= x"04";                    -- the slave, no disk, or block mode off: aborted
                   w_st  <= x"45";
                else
                   case t_cmd is
@@ -1189,20 +1222,37 @@ begin
                         b_ph  <= 0;
                         state <= S_IDE_IDENT;
                      when x"20" | x"21" | x"C4" =>   -- READ SECTORS (MULTIPLE)
+                        v_bs := "00001";
+                        if t_cmd = x"C4" then
+                           v_bs := m_blk;
+                        end if;
+                        i_bs  <= v_bs;
+                        i_bt  <= blk_of(v_bs, unsigned(t_cnt));
+                        i_bk  <= "00000";
                         i_wr  <= '0';
                         state <= S_HR_SD;
                      when x"30" | x"31" | x"C5" =>   -- WRITE SECTORS (MULTIPLE): the first block
+                        v_bs := "00001";
+                        if t_cmd = x"C5" then
+                           v_bs := m_blk;
+                        end if;
+                        v_bt  := blk_of(v_bs, unsigned(t_cnt));
+                        i_bs  <= v_bs;
+                        i_bt  <= v_bt;
+                        i_bk  <= "00000";
                         i_wr  <= '1';
                         i_act <= '1';
-                        w_blk <= x"01";
+                        w_blk <= "000" & std_logic_vector(v_bt);
                         w_st  <= x"58";              -- DRQ, no interrupt
-                     when x"C6" =>                   -- SET MULTIPLE MODE: 0 or 1 sector
-                        if unsigned(t_cnt) <= 1 then
-                           w_st <= x"54";
-                        else
-                           w_err <= x"04";
-                           w_st  <= x"45";
-                        end if;
+                     when x"C6" =>                   -- SET MULTIPLE MODE: 1, 2, 4, 8, 16 (0: off)
+                        case t_cnt is
+                           when x"00" | x"01" | x"02" | x"04" | x"08" | x"10" =>
+                              m_blk <= unsigned(t_cnt(4 downto 0));
+                              w_st  <= x"54";
+                           when others =>
+                              w_err <= x"04";
+                              w_st  <= x"45";
+                        end case;
                      when x"10" | x"11" | x"12" | x"13" | x"14" | x"15" | x"16" | x"17" |
                           x"18" | x"19" | x"1A" | x"1B" | x"1C" | x"1D" | x"1E" | x"1F" =>
                         w_cyl <= x"0000";            -- RECALIBRATE
@@ -1227,7 +1277,7 @@ begin
                pm_address <= C_IDE & x"0F";
                case b_ph is
                   when 0 =>
-                     pm_wdata <= ident(idx, h_total, h_cyl);
+                     pm_wdata <= ident(idx, h_total, h_cyl, m_blk);
                      b_ph <= 1;
                   when 1 =>
                      pm_write <= '1';
@@ -1251,7 +1301,7 @@ begin
                end case;
 
             ----------------------------------------------------------------------------------
-            -- the hard disk: reading, one sector per block
+            -- the hard disk: reading, a sector at a time into ide.v's buffer, i_bt of them a block
             ----------------------------------------------------------------------------------
             when S_HR_SD =>
                pm_req_unit <= "10";
@@ -1321,7 +1371,8 @@ begin
                         pm_req_fresh <= '1';
                         pm_read      <= '1';
                         b_ph         <= 3;
-                     elsif gap_cnt(12 downto 5) >= unsigned(hr_gap_i) then
+                     elsif i_bk /= i_bt - 1 or gap_cnt(12 downto 5) >= unsigned(hr_gap_i) then
+                        -- (the least time: before the block's last sector, the one announced)
                         h_try <= 0;
                         b_ph  <= 0;
                         state <= S_HR_REGS;
@@ -1331,17 +1382,44 @@ begin
                   when others =>
                      b_ph    <= 0;
                      sd_next <= S_HR_STREAM;
-                     state   <= S_SD_ASK;
+                     if i_bk = 0 then
+                        state <= S_SD_ASK;
+                     else
+                        state <= S_HR_SKIP;
+                     end if;
                end case;
 
-            -- the registers: the sector just moved, the count left; DRQ + interrupt (+ END)
+            -- the new copy of a block's later sector: ide.v's buffer pointer, rewound, on past
+            -- the sectors before it, 256 words each (a read pulse at register F moves it a word;
+            -- every other clock, F stays one clock after the last, as S_HR_STREAM's writes)
+            when S_HR_SKIP =>
+               pm_address <= C_IDE & x"0F";
+               case b_ph is
+                  when 0 =>
+                     s_cnt <= i_bk(3 downto 0) & x"00";
+                     b_ph  <= 1;
+                  when 1 =>
+                     pm_read <= '1';
+                     s_cnt   <= s_cnt - 1;
+                     b_ph    <= 2;
+                  when others =>
+                     if s_cnt = 0 then
+                        b_ph  <= 0;
+                        state <= S_SD_ASK;
+                     else
+                        b_ph <= 1;
+                     end if;
+               end case;
+
+            -- the registers: the sector just moved, the count left; DRQ + interrupt (+ END) once
+            -- the block's last sector is in the buffer, else its next sector
             when S_HR_REGS =>
                v_l    := i_lba;
                v_left := i_cnt - 1;
                i_lba  <= i_lba + 1;
                i_cnt  <= v_left;
                w_err  <= x"00";
-               w_blk  <= x"01";
+               w_blk  <= "000" & std_logic_vector(i_bt);
                w_cnt  <= std_logic_vector(v_left);
                if i_lbam = '1' then
                   w_sec <= std_logic_vector(v_l(7 downto 0));
@@ -1372,6 +1450,10 @@ begin
                idx   <= 0;
                w_ret <= S_IDLE;
                state <= S_WREGS;
+               if v_left /= 0 and i_bk /= i_bt - 1 then
+                  i_bk  <= i_bk + 1;
+                  state <= S_HR_SD;
+               end if;
 
             ----------------------------------------------------------------------------------
             -- the hard disk: request 101, the CPU has a block: the next read, or this write
@@ -1392,14 +1474,19 @@ begin
                   w_ret <= S_IDLE;
                   state <= S_WREGS;
                elsif i_wr = '0' then
+                  i_bt  <= blk_of(i_bs, i_cnt);      -- the next block
+                  i_bk  <= "00000";
                   state <= S_HR_SD;
                else
+                  i_bk  <= "00000";                  -- (S_HW_DONE set i_bt with the block's DRQ)
                   idx   <= 0;
                   b_ph  <= 0;
                   state <= S_HW_POP;
                end if;
 
-            -- 256 words out of ide.v's buffer (sampled, then the read pulse), into the sector
+            -- 256 words out of ide.v's buffer (sampled, then the read pulse), into the sector; a
+            -- block's next sector follows where this one ended (nothing rewinds the buffer
+            -- pointer between them: the address stays F)
             when S_HW_POP =>
                pm_address <= C_IDE & x"0F";
                case b_ph is
@@ -1439,14 +1526,19 @@ begin
                sd_next        <= S_HW_DONE;
                state          <= S_SD_ASK;
 
-            -- written: the sector just stored, the count left; the next block or done
+            -- written: the sector just stored, the count left; the block's next sector, the next
+            -- block (its size with its DRQ) or done
             when S_HW_DONE =>
                v_l    := i_lba;
                v_left := i_cnt - 1;
+               v_bt   := "00001";
+               if v_left /= 0 then
+                  v_bt := blk_of(i_bs, v_left);
+               end if;
                i_lba  <= i_lba + 1;
                i_cnt  <= v_left;
                w_err  <= x"00";
-               w_blk  <= x"01";
+               w_blk  <= "000" & std_logic_vector(v_bt);
                w_cnt  <= std_logic_vector(v_left);
                if i_lbam = '1' then
                   w_sec <= std_logic_vector(v_l(7 downto 0));
@@ -1477,6 +1569,14 @@ begin
                idx   <= 0;
                w_ret <= S_IDLE;
                state <= S_WREGS;
+               if v_left /= 0 and i_bk /= i_bt - 1 then
+                  i_bk  <= i_bk + 1;
+                  b_ph  <= 0;
+                  state <= S_HW_POP;
+               else
+                  i_bt  <= v_bt;
+                  i_bk  <= "00000";
+               end if;
 
             when others =>
                state <= S_IDLE;
@@ -1489,6 +1589,7 @@ begin
 
          if rtc_sync_i = '1' then
             rtc_now <= '1';
+            m_blk   <= "10000";                      -- the PC restarts: the drive's default
          end if;
 
          if rst_i = '1' then
@@ -1500,6 +1601,7 @@ begin
             h_present <= '0';
             h_gen     <= (others => '0');
             i_act     <= '0';
+            m_blk     <= "10000";
             rtc_again <= '1';
          end if;
       end if;

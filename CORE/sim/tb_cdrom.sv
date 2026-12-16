@@ -409,6 +409,7 @@ module tb_cdrom #(
     integer   r_irqs;                       // interrupts raised during the command
 
     integer   hold_lba = 0, hold_n = 0;   // a hard disk write packet() starts (hdd_write_start)
+    integer   hold_bs = 1;                // its sectors a DRQ block: 1 WRITE SECTORS, more WRITE MULTIPLE
 
     task automatic set_cdb(input [7:0] c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11);
         cdb[0] = c0; cdb[1] = c1; cdb[2] = c2; cdb[3] = c3; cdb[4] = c4; cdb[5] = c5;
@@ -511,7 +512,9 @@ module tb_cdrom #(
     // A hard disk write held open: hdd_write_start writes the first of n sectors from lba and
     // returns once the drive asks for the second (its SD write run waits for it);
     // hdd_write_finish writes the rest and checks them on the card, each block once. With
-    // hold_n > 0, packet() starts one after hdd_after blocks instead of the read.
+    // hold_n > 0, packet() starts one after hdd_after blocks instead of the read. hold_bs > 1:
+    // WRITE MULTIPLE with that many sectors a block (SET MULTIPLE MODE sent before), held open
+    // after its first block.
     task automatic hdd_write_start(input integer lba, input integer n);
         reg [7:0] st;
         integer s, k;
@@ -519,19 +522,22 @@ module tb_cdrom #(
         outb(16'h1f2, n[7:0]);
         outb(16'h1f3, lba[7:0]); outb(16'h1f4, lba[15:8]); outb(16'h1f5, lba[23:16]);
         outb(16'h1f6, 8'he0 | lba[27:24]);
-        outb(16'h1f7, 8'h30);
+        outb(16'h1f7, hold_bs > 1 ? 8'hc5 : 8'h30);
         wait_ready(16'h1f0, st);
         if (!st[3]) $fatal(1, "hard disk write: no DRQ, status %02x", st);
-        for (k = 0; k < 256; k++) outw(16'h1f0, pattern(lba, k));
+        for (s = 0; s < hold_bs; s++)
+            for (k = 0; k < 256; k++) outw(16'h1f0, pattern(lba + s, k));
         wait_ready(16'h1f0, st);
-        if (!st[3]) $fatal(1, "hard disk write: no DRQ for the second sector, status %02x", st);
+        if (!st[3]) $fatal(1, "hard disk write: no DRQ for the second block, status %02x", st);
     endtask
     task automatic hdd_write_finish(input integer lba, input integer n);
         reg [7:0] st;
         integer s, k, once;
-        for (s = 1; s < n; s++) begin
-            wait_ready(16'h1f0, st);
-            if (!st[3]) $fatal(1, "hard disk write: no DRQ for sector %0d, status %02x", s, st);
+        for (s = hold_bs; s < n; s++) begin
+            if (s % hold_bs == 0) begin
+                wait_ready(16'h1f0, st);
+                if (!st[3]) $fatal(1, "hard disk write: no DRQ for sector %0d, status %02x", s, st);
+            end
             for (k = 0; k < 256; k++) outw(16'h1f0, pattern(lba + s, k));
         end
         wait_ready(16'h1f0, st);
@@ -840,6 +846,17 @@ module tb_cdrom #(
         hold_n = 0;
         hdd_write_finish(7000, 4);
         read_hdd(1236, 1);
+        // the same with block mode: WRITE MULTIPLE of 8 sectors in blocks of 4, held open after
+        // the first block while the CD reads past the ring
+        outb(16'h1f2, 8'd4); outb(16'h1f6, 8'ha0); outb(16'h1f7, 8'hc6);
+        wait_ready(16'h1f0, st);
+        check((st & 8'hC9) == 8'h40, $sformatf("SET MULTIPLE 4: status %02x", st));
+        hold_bs = 4; hold_lba = 7100; hold_n = 8;
+        cd_read(0, 1100, 24, 16'hfffe, 2);
+        hold_n = 0;
+        hdd_write_finish(7100, 8);
+        hold_bs = 1;
+        read_hdd(1237, 1);
         // a byte count limit of 768: blocks that end inside a card sector (and a hard disk read
         // between two of them)
         cd_read(0, 700, 2, 16'h0300, 3);
