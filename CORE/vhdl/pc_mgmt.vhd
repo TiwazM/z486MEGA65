@@ -1141,8 +1141,9 @@ begin
                tr_we <= '1';
                tr    <= x"40" & b_q(7 downto 0) & x"0000" & x"00000000";
                -- b_q: reg 5 = {cmd, drive/head}: answer for the drive selected (the slave, never
-               -- there, reads cylinder FFFFh)
-               w_err <= x"00";
+               -- there, reads cylinder FFFFh). The error register holds the diagnostic code:
+               -- 01h, passed (Linux takes 00h for a failed drive)
+               w_err <= x"01";
                w_blk <= x"00";
                w_sec <= x"01";
                w_cnt <= x"01";

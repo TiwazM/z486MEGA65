@@ -636,6 +636,10 @@ module tb_ide #(
         inb(16'h1f2, sc); inb(16'h1f3, sn); inb(16'h1f4, cl); inb(16'h1f5, ch);
         check(sc == 1 && sn == 1 && cl == 0 && ch == 0 && st == 8'h50,
               $sformatf("reset, master: %02x %02x %02x %02x, status %02x", sc, sn, cl, ch, st));
+        // the error register holds the diagnostic code: 01h, passed (00h is a failed drive to
+        // Linux: "Drive reports diagnostics failure")
+        inb(16'h1f1, er);
+        check(er == 8'h01, $sformatf("reset, master: diagnostic code %02x", er));
 
         // the slave selected: nothing there (cylinder FFFFh)
         outb(16'h1f6, 8'hb0);
