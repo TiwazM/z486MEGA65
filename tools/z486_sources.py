@@ -1264,6 +1264,24 @@ RESET_PATCHES = {
 for _rel, _patches in RESET_PATCHES.items():
     PATCHES.setdefault(_rel, []).extend(_patches)
 
+# Rollin' Llama's mt32_la32.sv: the menu's MT-32 volume BEFORE the wrapper's 16-bit clip of the dry
+# sound plus the reverb return (pre_shift: 0, -6, -12 dB). Applied after it, the volume could not
+# stop a loud song (General MIDI rock through Windows) from clipping, on the CM-32L the more (its
+# master volume is the VCA, after the clip); 0 is the card's mix bit for bit (2026-12-16)
+MT32_VOL_PATCHES = {
+    "rollin-llama/hdl/mt32/mt32_la32.sv": [
+        ("    input  wire        root_rst,\n",
+         "    input  wire        root_rst,\n"
+         "    input  wire [1:0]  pre_shift,     // z486 (z486_sources.py): the volume before the clip\n"),
+        ("    assign mix_l = clip16(32'($signed(h_dry_l)) + 32'($signed(h_send_l)) + wg_l);",
+         "    assign mix_l = clip16($signed(32'($signed(h_dry_l)) + 32'($signed(h_send_l)) + wg_l) >>> pre_shift);"),
+        ("    assign mix_r = clip16(32'($signed(h_dry_r)) + 32'($signed(h_send_r)) + wg_r);",
+         "    assign mix_r = clip16($signed(32'($signed(h_dry_r)) + 32'($signed(h_send_r)) + wg_r) >>> pre_shift);"),
+    ],
+}
+for _rel, _patches in MT32_VOL_PATCHES.items():
+    PATCHES.setdefault(_rel, []).extend(_patches)
+
 
 def _manifest(path, base, skip=None):
     out = []

@@ -968,6 +968,20 @@ reg mt32_run;
 always @(posedge clk_sys)
     mt32_run <= mt32_enable && mt32_roms_ok && !mt32_ld_valid && mt32_crom_ready;
 
+// the MT-32's level (the menu's "MT-32 volume", static: two flops into clk_audio): its full
+// scale is the output's, the SB16's comes through its mixer (-14 dB master and voice after a
+// reset), so "Full" is loud; -6 dB by default. Applied inside the module before the 16-bit clip
+// of its dry sound and reverb (mt32_z486 vol_shift), so a lower setting is headroom.
+wire [1:0]  mt32_vol_audio;
+
+synchronizer #(
+    .DATA_WIDTH(2)
+) mt32_vol_sync (
+    .clk(clk_audio),
+    .in (mt32_vol),
+    .out(mt32_vol_audio)
+);
+
 mt32_z486 mt32 (
     .clk_ctrl   (clk_mt32),
     .clk_root   (clk_audio),
@@ -975,6 +989,7 @@ mt32_z486 mt32 (
     .reset      (mt32_reset),
     .hold       (mt32_hold),
     .cm_mode    (mt32_cm),
+    .vol_shift  (mt32_vol_audio),
     .sfx_ok     (mt32_sfx),
     .hr_req     (mt32_hr_req),
     .hr_addr    (mt32_hr_addr),
@@ -1060,21 +1075,8 @@ reg  [16:0] mix_tmp_l;
 reg  [16:0] mix_tmp_r;
 wire [15:0] master_l, master_r, sb_l, sb_r, opl_l, opl_r, cdv_l, cdv_r;
 wire        sb_volume_valid;
-// the MT-32's level (the menu's "MT-32 volume", static: two flops into clk_audio): its full
-// scale is the output's, the SB16's comes through its mixer (-14 dB master and voice after a
-// reset), so "Full" is loud; -6 dB by default. Its samples are on clk_audio already.
-wire [1:0]  mt32_vol_audio;
-
-synchronizer #(
-    .DATA_WIDTH(2)
-) mt32_vol_sync (
-    .clk(clk_audio),
-    .in (mt32_vol),
-    .out(mt32_vol_audio)
-);
-
-wire [15:0] mt32_lv = $signed(mt32_l) >>> mt32_vol_audio;
-wire [15:0] mt32_rv = $signed(mt32_r) >>> mt32_vol_audio;
+wire [15:0] mt32_lv = mt32_l;            // the volume is applied in the module, before its clip
+wire [15:0] mt32_rv = mt32_r;
 
 // the mix after the SB Pro mixer, the MT-32 added (saturating)
 wire [16:0] out_sum_l = {master_l[15], master_l} + {mt32_lv[15], mt32_lv};

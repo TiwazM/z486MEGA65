@@ -64,6 +64,8 @@ module mt32_z486 #(
     input  wire        hold,           // clk_sys: the machine in reset, the ROM fill paths not
     input  wire        cm_mode,        // clk_sys: 1 = the CM-32L; changes only while `hold` is up
     input  wire        sfx_ok,         // clk_sys: the PCM ROM's second half is in HyperRAM
+    input  wire [1:0]  vol_shift,      // clk_root: the menu's volume, 0/-6/-12 dB, applied
+                                       // before the mix's 16-bit clip (mt32_la32 pre_shift)
 
     // the PCM ROM's second half from HyperRAM (clk_sys; mega65.vhd mt32_hrarb): one 64-bit word
     // of four PCM words at a time, the ROM's words {ROM[2a+1], ROM[2a]} as the loader wrote them
@@ -584,6 +586,7 @@ module mt32_z486 #(
         .so_rev_bank (so_latch[2:1]),
         .la32_int (fe_int),
         .clk_root (clk_root), .root_rst (root_rst),
+        .pre_shift(vol_shift),
         .tick     (tick),
         .pcm_req_valid (creq_v), .pcm_req_ready (creq_r),
         .pcm_addr      (caddr),

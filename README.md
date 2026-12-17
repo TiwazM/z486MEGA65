@@ -323,8 +323,11 @@ through a small cache. Without `CM32L_PCM.ROM` those effects are silent.
 effects on channel 10: an MT-32 stays silent there, a CM-32L barks.
 
 Below it, "MT-32 volume" sets the MT-32's level in the output: "Full",
-"-6 dB" (the default) or "-12 dB". The Sound Blaster's mixer doesn't change it,
-as it didn't change a separate MT-32's.
+"-6 dB" (the default) or "-12 dB". It acts inside the module, before its mix of
+the dry sound and the reverb is clipped to 16 bits, so a lower setting gives
+loud songs headroom (General MIDI files through Windows crackle at "Full",
+on the CM-32L more than on the MT-32). The Sound Blaster's mixer and Windows'
+Volume Control don't change it, as they didn't change a separate MT-32's.
 
 The MT-32 runs on when the PC resets (Ctrl+Alt+Del), as a real one does;
 the menu's reset and the reset button restart it too. Its PCM ROM sits in

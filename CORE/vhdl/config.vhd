@@ -312,7 +312,9 @@ constant OPTM_S_SAVING     : string := "<Saving>";
 --    93    ----
 --    94    MT-32 volume          headline: the MT-32's level in the output (z486_mega65.sv
 --                                mt32_vol; it is added after the SB16 mixer, which leaves it
---                                alone, so its full scale is the output's)
+--                                alone, so its full scale is the output's), applied in the module
+--                                before its mix is clipped: -6 and -12 dB are headroom for loud
+--                                songs (mt32_la32 pre_shift)
 --    95    ----
 --    96    Full                  C_MENU_MT32V_FULL: as the box's own line out (0 dB)
 --    97    -6 dB                 (default)
