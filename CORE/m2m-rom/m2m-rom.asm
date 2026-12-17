@@ -1735,7 +1735,9 @@ CFG_SIGSET      SYSCALL(enter, 1)
 ; The menu's layout version (config.vhd): change it with every change of the
 ; menu lines. At most 3 characters (CFG_SIGCHECK's buffer).
 CFG_SIG_KEY     .ASCII_W "menu"
-CFG_SIG_VAL     .ASCII_W "31"                   ; 31: 640x480 and 576p, no "MEGA65
+CFG_SIG_VAL     .ASCII_W "32"                   ; 32: the "Mouse" submenu (122
+                                                ; lines, no line before "Close
+                                                ; Menu"); 31: 640x480 and 576p, no "MEGA65
                                                 ; exact" (114 lines; "Reset mixer
                                                 ; levels" moves to line 89);
                                                 ; the CRT menu's MEGA65 modes (the
@@ -1911,9 +1913,10 @@ SDD_DEVSEL      .BLOCK  2                       ; SAVE_DEVSEL's
 #include "cdimage_vars.asm"
 
 ; The menu heap (Megamiga hard rule 11): the menu structure plus OPTM_HEAP;
-; for this 114-line menu: 20 + 1137 item characters (a "\n" counts one) + 1 +
-; 5 x 114 (the line arrays and the dependency array) + 1 + (8 submenus + 4
-; manual loads + 1) x 26 (SCR$OSM_O_DX) = 2067 words (the 113-line one before
+; for this 122-line menu: 20 + 1199 item characters (a "\n" counts one) + 1 +
+; 5 x 122 (the line arrays and the dependency array) + 1 + (9 submenus + 4
+; manual loads + 1) x 26 (SCR$OSM_O_DX) = 2195 words (the 114-line one before
+; the "Mouse" submenu: 2067; the 113-line one before
 ; 640x480 and 576p: 2045; 2048 before the CRT menu's MEGA65 modes, the whole
 ; 2048 heap before it grew to 2112; 2029 before "Reset mixer levels" took the
 ; Sound submenu's line 88, a rule before; the 108-line one before
@@ -1938,7 +1941,7 @@ SDD_DEVSEL      .BLOCK  2                       ; SAVE_DEVSEL's
 ; corruption", error code 000D; with 832, the 46-line one 107: 006B; the
 ; 46-line one needed 939 of 960, before the "Refresh" submenu).
 ; The rest of the heap is the file browser's.
-MENU_HEAP_SIZE  .EQU 2112
+MENU_HEAP_SIZE  .EQU 2240
 
 #ifndef RELEASE
 HEAP_SIZE       .EQU 0
@@ -1946,7 +1949,9 @@ HEAP            .BLOCK 1
 #else
 ; HEAP + MENU_HEAP_SIZE + HEAP_SIZE must stay below VAR$STACK_START -
 ; STACK_SIZE (check HEAP and VAR$STACK_START in m2m-rom.lis)
-HEAP_SIZE       .EQU 17496                      ; (17560 before MENU_HEAP_SIZE
+HEAP_SIZE       .EQU 17368                      ; (17496 before MENU_HEAP_SIZE
+                                                ; grew by 128 to 2240: the same
+                                                ; end; 17560 before MENU_HEAP_SIZE
                                                 ; grew by 64 to 2112: the same
                                                 ; end; 17624 before MENU_HEAP_SIZE
                                                 ; grew by 64 to 2048: the same

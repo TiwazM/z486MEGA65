@@ -82,6 +82,9 @@ entity pc_mouse is
       pot_x_i         : in  std_logic_vector(7 downto 0) := x"00";
       pot_y_i         : in  std_logic_vector(7 downto 0) := x"00";
       flip_i          : in  std_logic_vector(1 downto 0) := "00";  -- a 1351's y, x reversed
+      -- the port's motion times 1 ("00"), 1.5, 2 or 3 ("11"): the menu's "Mouse speed". Not
+      -- the motion from outside (ext_*), which stays count for count
+      speed_i         : in  std_logic_vector(1 downto 0) := "00";
       c1351_o         : out std_logic;              -- a 1351 on the port
       -- pin 9 and pin 5 as the framework gives them (inverted), never swapped: an Amiga mouse's
       -- right and middle buttons where it drives the lines (a mouSTer's activepotlines)
@@ -113,6 +116,8 @@ architecture synthesis of pc_mouse is
    signal hq, vq     : std_logic_vector(1 downto 0) := "11";
    signal acc_x      : signed(9 downto 0) := (others => '0');      -- right: +
    signal acc_y      : signed(9 downto 0) := (others => '0');      -- up: +
+   signal half_x     : std_logic := '0';                           -- speed 1.5: every other
+   signal half_y     : std_logic := '0';                           -- count is doubled
    signal rmb        : std_logic := '0';
    signal btn        : std_logic_vector(2 downto 0);                -- PS/2 order: middle, right, left
    signal btn_sent   : std_logic_vector(2 downto 0) := (others => '0');
@@ -218,6 +223,24 @@ architecture synthesis of pc_mouse is
       else return t(9 downto 0);
       end if;
    end function sat8;
+
+   -- the port's motion d at the menu's speed s: times 1, 1.5 (d + d/2, the odd half every
+   -- other time: h), 2 or 3
+   function faster(d : signed(5 downto 0); s : std_logic_vector(1 downto 0); h : std_logic)
+      return std_logic_vector is
+      variable t, u : signed(7 downto 0);
+   begin
+      t := resize(d, 8);
+      case s is
+         when "01"   =>
+            u := t;
+            if h = '1' then u := u + 1; end if;
+            return std_logic_vector(t + shift_right(u, 1));
+         when "10"   => return std_logic_vector(shift_left(t, 1));
+         when "11"   => return std_logic_vector(shift_left(t, 1) + t);
+         when others => return std_logic_vector(t);
+      end case;
+   end function faster;
 
    function period_ms(r : std_logic_vector(7 downto 0)) return unsigned is
    begin
@@ -469,6 +492,8 @@ begin
       variable v_v     : std_logic_vector(1 downto 0);
       variable v_x     : signed(9 downto 0);
       variable v_y     : signed(9 downto 0);
+      variable v_dx    : signed(5 downto 0);        -- the port's motion this clock
+      variable v_dy    : signed(5 downto 0);
       variable v_defaults : boolean;
 
       procedure add(b : std_logic_vector(7 downto 0)) is
@@ -510,15 +535,21 @@ begin
          v_v := s2(0) & s2(2);                -- V, VQ
          v_x := acc_x;
          v_y := acc_y;
+         v_dx := (others => '0');
+         v_dy := (others => '0');
          if c1351 = '0' then
-            if step(hq, v_h) = 1 and v_x > -511 then v_x := v_x - 1;
-            elsif step(hq, v_h) = -1 and v_x < 511 then v_x := v_x + 1; end if;
-            if step(vq, v_v) = 1 and v_y < 511 then v_y := v_y + 1;
-            elsif step(vq, v_v) = -1 and v_y > -511 then v_y := v_y - 1; end if;
+            if step(hq, v_h) = 1 then v_dx := to_signed(-1, 6);
+            elsif step(hq, v_h) = -1 then v_dx := to_signed(1, 6); end if;
+            if step(vq, v_v) = 1 then v_dy := to_signed(1, 6);
+            elsif step(vq, v_v) = -1 then v_dy := to_signed(-1, 6); end if;
          else                                    -- a 1351: its motion, spread out (p_smooth)
-            v_x := sat(v_x, sm_x);
-            v_y := sat(v_y, sm_y);
+            v_dx := sm_x;
+            v_dy := sm_y;
          end if;
+         v_x := sat8(v_x, faster(v_dx, speed_i, half_x));   -- at the menu's speed
+         v_y := sat8(v_y, faster(v_dy, speed_i, half_y));
+         if v_dx /= 0 then half_x <= not half_x; end if;
+         if v_dy /= 0 then half_y <= not half_y; end if;
          if ext_stb_i = '1' then               -- motion from outside
             v_x := sat8(v_x, ext_dx_i);
             v_y := sat8(v_y, ext_dy_i);
