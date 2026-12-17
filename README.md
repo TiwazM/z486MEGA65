@@ -371,6 +371,32 @@ with 02 and stays the same on the same MEGA65.
   mTCP's configuration file needs at least `PACKETINT 0x60`; `DHCP` writes
   the address it gets into it, and `MTU 1500` there speeds up transfers.
 
+- Files to and from the PC, from DOS: mTCP's `FTPSRV` makes the PC an FTP
+  server. An FTP client on another computer (FileZilla, `curl` and the like)
+  can then copy files onto the PC's drives, the hard disk image included, and
+  back. Add two lines to mTCP's configuration file:
+
+  ```
+  FTPSRV_PASSWORD_FILE C:\NET\FTPPASS.TXT
+  FTPSRV_LOG_FILE C:\NET\FTPSRV.LOG
+  ```
+
+  `FTPPASS.TXT` has one line per user: the name, the password, the folder the
+  user is kept in (`[none]`: every drive), where uploads may go (`[any]`:
+  anywhere) and what else the user may do (`all`: delete, rename, make and
+  remove folders):
+
+  ```
+  pc secret [none] [any] all
+  ```
+
+  Then start `FTPSRV` after `DHCP` and connect to the address `DHCP` showed,
+  with that name and password. The drives show as folders (`DRIVE_C`).
+  Ctrl+C or Alt+X ends the server. It runs in DOS, not alongside Windows 95's
+  own network driver. FTP sends passwords as plain text, so use it on your
+  home network only. On the board a 2 MB file went to the PC at 594 KB/s and
+  came back at 158 KB/s.
+
 - Windows 95: Control Panel, Network, Add, Adapter: "Novell/Anthem",
   "NE2000 Compatible"; then Add, Protocol, Microsoft, "TCP/IP" (Windows 95
   doesn't add it by itself), with DHCP. Check the card in Device Manager,
