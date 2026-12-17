@@ -85,7 +85,7 @@ plays games from the CD era. The current version is **v0.5** (see
 **Core**
 - Menu on HELP: floppies, internal drive, hard disk, CD-ROM, real floppy
   speed, boot order, HDMI mode, filter, CRT, refresh (HDMI or VGA),
-  joystick, sound cards, network card, ET4000/W32i, reset; settings are saved
+  joystick, mouse speed, sound cards, network card, ET4000/W32i, reset; settings are saved
   to the SD card, the hard disk mounted last too
 - `<SD card info>` in the file browser, under each card on the list of the
   cards: each card's bus (native 4-bit, or the slower SPI mode) and its errors
@@ -284,7 +284,9 @@ printed on the MEGA65's keycaps:
   right button (pin 9): F13 stands in for it. The core tells them all apart by
   itself. (Edit the INI the mouSTer writes, not one copied over with a new
   firmware: the update writes its defaults.) Load a PS/2 mouse driver (CuteMouse, or Windows' "Microsoft or IBM
-  PS/2"). There is no scroll wheel.
+  PS/2"). There is no scroll wheel. If the pointer is too slow, the menu's
+  "Mouse" makes every step of the mouse count 1.5, 2 or 3 times (1x by
+  default); it works in front of the PC, so in every system alike.
 - **Joystick on port 2** is the PC's game port joystick. Fire is button 1. A C64
   two- or three-button stick's extra buttons are buttons 2 and 3: the second on
   pin 9 (POT X, as the C64GS), or on pin 5 if your stick has it there ("Joystick
