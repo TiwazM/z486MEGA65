@@ -7,7 +7,8 @@
 //   * a 256 KB second-level cache between the CPU's memory port and the SDRAM (guest_l2.sv,
 //     after MegaMac's), which MiSTer has not
 //   * the SVGA framebuffer descriptor (z486_mister.sv, MISTER_FB / MISTER_FB_PALETTE)
-//   * the audio mix (SB Pro mixer volumes, OPL, speaker; no CMS, CD-DA or MT-32)
+//   * the audio mix (SB Pro mixer volumes, OPL, speaker, CD-DA; no CMS), and a Roland MT-32
+//     behind the MPU-401 (mt32_z486.sv: Rollin' Llama's machine) where MiSTer has its mt32-pi
 //   * the video stream for M2M: positive syncs (video_cleaner) and separate H/V blanks that
 //     cover the syncs; system.sv only gives a display enable
 //
@@ -25,6 +26,7 @@ module z486_mega65 #(
     input  wire        clk_sys,
     input  wire        clk_audio,          // 24.576 MHz (OPL3, SB)
     input  wire        clk_sdram,          // clk_sys's frequency, the SDRAM's phase (clk.vhd)
+    input  wire        clk_mt32,           // 47.143 MHz: the MT-32's CPU (clk.vhd, mt32_z486.sv)
     input  wire        reset,              // asynchronous to clk_sys
 
     // Video (clk_sys, CE per pixel)
@@ -114,8 +116,28 @@ module z486_mega65 #(
                                            // instead of time (the IBM formula): the menu's Timing
 
     input  wire        sb_enable,          // the Sound Blaster 16 is there at 220h (the menu's Sound)
-    input  wire        gus_enable,         // the Gravis Ultrasound is there (gus.sv; the menu's Sound)
-    input  wire  [1:0] gus_vol,            // its level in the output: 0 full, 1 -6 dB, 2 -12 dB
+    input  wire        mt32_enable,        // the MT-32 is behind the MPU-401 (the menu's Sound)
+    input  wire  [1:0] mt32_vol,           // its level in the output: 0 full, 1 -6 dB, 2 -12 dB
+    input  wire        mt32_clean,         // 1: its LA32's plain sum, 0: the real DAC's bit order
+
+    // The MT-32's ROMs from QNICE (mega65.vhd's C_DEV_PC_MT32, clk_sys): one 16-bit word at a
+    // time, {byte 2i+1, byte 2i} of the file: the control ROM's word mt32_ld_addr[14:0]
+    // (mt32_ld_crom) or the PCM ROM's (mt32_z486.sv's block RAM); then mt32_roms_ok
+    input  wire        mt32_ld_valid,
+    output wire        mt32_ld_ready,
+    input  wire        mt32_ld_crom,
+    input  wire [18:0] mt32_ld_addr,
+    input  wire [15:0] mt32_ld_data,
+    input  wire        mt32_roms_ok,       // the ROMs are in: the machine may run
+    input  wire        mt32_cm,            // the module: 0 the MT-32, 1 the CM-32L (set by QNICE
+                                           // with the control ROM, while mt32_roms_ok is 0)
+    input  wire        mt32_sfx,           // the CM-32L's sound effects are in HyperRAM 0x600000
+    // the MT-32's HyperRAM reads (mega65.vhd mt32_hrarb; clk_sys): one 64-bit word at a time
+    output wire        mt32_hr_req,        // held until mt32_hr_acc
+    output wire [19:0] mt32_hr_addr,       // HyperRAM, 64-bit words
+    input  wire        mt32_hr_acc,
+    input  wire        mt32_hr_val,        // the word is on mt32_hr_data (a pulse)
+    input  wire [63:0] mt32_hr_data,
 
     input  wire        cpu_slow,           // the CPU at 33 MHz (z486's throttle), else full speed
     input  wire        video_f60,          // every VGA mode retimed to 60 Hz (MiSTer's default);
@@ -170,7 +192,8 @@ module z486_mega65 #(
     input  wire        sb_soft,            // the DSP's output stage on (main clock)
     output wire [47:0] dbg_pic,            // the PICs: IRR, ISR, IMR of the master, the slave
     output wire [15:0] dbg_irq,            // the IRQ lines into them
-    output wire [15:0] dbg_gus,            // the GUS's IRQ and DMA state (gus.sv's dbg)
+    output wire [15:0] dbg_mt32,           // the MT-32's state (mt32_z486.sv status; clk_mt32)
+    output wire [31:0] dbg_mt32_diag,      // its engine's frames repeated, ticks dropped (clk_audio)
     output wire [15:0] dbg_ps2,            // the 8042: IRQs, output buffer, enables, states
     output wire [15:0] dbg_ps2_fifo,       // the bytes in its mouse and keyboard FIFOs
     output wire [15:0] dbg_inta_bad,       // INTAs the PIC acknowledged with another vector
@@ -282,7 +305,8 @@ wire        guest_mem1_write;
 // Its size: L2_IDX 14 = 256 KB (69 block RAMs), 13 = 128 KB, 12 = 64 KB; 0 = none (every
 // request passes through, as with `qmon.py l2 off`; the unused RAMs are trimmed). 0 since
 // 2026-11-17: its 69 block RAMs hold the GUS's second 256 KB instead (Quake 7.8 fps without
-// it, 7.9 with; Dr. Hardware's RAM average 25.3 MB/s, 32.4 with)
+// it, 7.9 with; Dr. Hardware's RAM average 25.3 MB/s, 32.4 with); the MT32 branch took the
+// GUS out: the 69 are free again
 localparam int L2_IDX = 0;
 
 guest_l2 #(
@@ -408,8 +432,7 @@ wire        sample_sb_new;     // toggles with each sample the DSP outputs (clk_
 wire        sample_sb_mute;    // the DSP holds its output at 0 (clk_audio)
 wire [15:0] sample_opl_l;
 wire [15:0] sample_opl_r;
-wire [15:0] sample_gus_l;      // the Gravis Ultrasound's DAC (clk_sys)
-wire [15:0] sample_gus_r;
+wire        mpu_tx;            // the MPU-401's MIDI out at 330h (31250 baud): the MT-32's in
 wire        speaker_out;
 wire        sbp;
 wire  [4:0] vol_master_l;
@@ -470,9 +493,6 @@ system #(
     .fdd_chg             (fdd_chg),
     .fdd_real_speed      (fdd_real_speed),
     .sb_enable           (sb_enable),
-    .gus_enable          (gus_enable),
-    .sample_gus_l        (sample_gus_l),
-    .sample_gus_r        (sample_gus_r),
     .ide0_request        (ide0_request),
     .ide1_request        (ide1_request),
     .floppy_wp           (fdd_wp),
@@ -574,7 +594,7 @@ system #(
 
     .dbg_uart_byte       (dbg_log_byte),
     .dbg_uart_we         (dbg_log_we),
-    .mpu_uart_tx         (),
+    .mpu_uart_tx         (mpu_tx),
     .dbg_sd_avm_address  (),
     .dbg_sd_avm_writedata(),
     .dbg_sd_avm_write    (),
@@ -697,7 +717,6 @@ system #(
     .inta_hold           (inta_hold),
     .dbg_pic             (dbg_pic),
     .dbg_irq             (dbg_irq),
-    .dbg_gus             (dbg_gus),
     .dbg_ps2             (dbg_ps2),
     .dbg_ps2_fifo        (dbg_ps2_fifo),
     .dbg_inta_bad        (dbg_inta_bad),
@@ -927,11 +946,91 @@ assign fb_pal_d  = {vga_pal_d[17:12], vga_pal_d[17:16],
 assign fb_pal_wr = vga_pal_we;
 
 // ------------------------------------------------------------------------------------------
-// Audio (clk_audio): z486_mister.sv's mix without CMS and MT-32. The SB Pro mixer volumes
-// apply to the voice (SB), MIDI (OPL) and CD channels and, as master, to the whole mix; the
-// mixer's output switches (vol_en) turn the CD's left and right on and off, as on MiSTer.
-// The Gravis Ultrasound is a card of its own: added after the SB Pro mixer, which never
-// touches it, at its own level (its voices' volumes, its line out switch: gus.sv).
+// The Roland MT-32 (mt32_z486.sv) behind the MPU-401 at 330h: its MIDI is the MPU's serial line,
+// its control ROM and its PCM ROM come from QNICE into its block RAM (the loader below), and its
+// samples join the mix on clk_audio. The machine resets with the core's hard reset (reset_meta)
+// and is held while its ROMs are not in (mt32_hold: QNICE clears mt32_roms_ok to load the other
+// module's control ROM, then sets the module and releases it); a PC reset (the 8042's,
+// Ctrl+Alt+Del) leaves it running, as a real MT-32 runs on.
+// ------------------------------------------------------------------------------------------
+
+// The loader (clk_sys): a control ROM word goes to the board's block RAM through a handshake
+// into clk_mt32 (crom_*), a PCM ROM word into the PCM block RAM in the clock it arrives. `run`
+// waits until the loader is empty (mt32_roms_ok is QNICE's last write).
+wire        mt32_crom_ready;
+wire [15:0] mt32_l, mt32_r;
+wire        mt32_reset = reset_meta[1];
+wire        mt32_hold  = !mt32_roms_ok;
+
+assign mt32_ld_ready = mt32_ld_crom ? mt32_crom_ready : 1'b1;
+
+// the machine runs once its ROMs are in, the loader is empty, and the menu has it
+reg mt32_run;
+always @(posedge clk_sys)
+    mt32_run <= mt32_enable && mt32_roms_ok && !mt32_ld_valid && mt32_crom_ready;
+
+// the MT-32's level (the menu's "MT-32 volume", static: two flops into clk_audio): its full
+// scale is the output's, the SB16's comes through its mixer (-14 dB master and voice after a
+// reset), so "Full" is loud; -6 dB by default. Applied inside the module before the 16-bit clip
+// of its dry sound and reverb (mt32_z486 vol_shift), so a lower setting is headroom.
+wire [1:0]  mt32_vol_audio;
+
+synchronizer #(
+    .DATA_WIDTH(2)
+) mt32_vol_sync (
+    .clk(clk_audio),
+    .in (mt32_vol),
+    .out(mt32_vol_audio)
+);
+
+// the menu's "MT-32 output" (static, two flops into clk_audio): clean, the LA32's sum as it is
+// (Munt's default), or the real boards' DAC bit order, whose peaks beyond half the range wrap
+wire        mt32_clean_audio;
+
+synchronizer #(
+    .DATA_WIDTH(1)
+) mt32_clean_sync (
+    .clk(clk_audio),
+    .in (mt32_clean),
+    .out(mt32_clean_audio)
+);
+
+mt32_z486 mt32 (
+    .clk_ctrl   (clk_mt32),
+    .clk_root   (clk_audio),
+    .clk_sys    (clk_sys),
+    .reset      (mt32_reset),
+    .hold       (mt32_hold),
+    .cm_mode    (mt32_cm),
+    .vol_shift  (mt32_vol_audio),
+    .dac_clean  (mt32_clean_audio),
+    .sfx_ok     (mt32_sfx),
+    .hr_req     (mt32_hr_req),
+    .hr_addr    (mt32_hr_addr),
+    .hr_acc     (mt32_hr_acc),
+    .hr_val     (mt32_hr_val),
+    .hr_data    (mt32_hr_data),
+    .run        (mt32_run),
+    .midi_tx    (mpu_tx),
+    .crom_valid (mt32_ld_valid && mt32_ld_crom),
+    .crom_ready (mt32_crom_ready),
+    .crom_addr  (mt32_ld_addr[14:0]),
+    .crom_data  (mt32_ld_data),
+    .pcm_we     (mt32_ld_valid && !mt32_ld_crom),
+    .pcm_wa     (mt32_ld_addr[17:0]),
+    .pcm_wd     (mt32_ld_data),
+    .audio_l    (mt32_l),
+    .audio_r    (mt32_r),
+    .status     (dbg_mt32),
+    .diag       (dbg_mt32_diag)
+);
+
+// ------------------------------------------------------------------------------------------
+// Audio (clk_audio): z486_mister.sv's mix without CMS. The SB Pro mixer volumes apply to the
+// voice (SB), MIDI (OPL) and CD channels and, as master, to the whole mix; the mixer's output
+// switches (vol_en) turn the CD's left and right on and off, as on MiSTer. The MT-32 is a box
+// of its own: added after the SB Pro mixer, which never touches it (z486_mister.sv adds the
+// mt32-pi's samples the same way), at the menu's "MT-32 volume".
 // ------------------------------------------------------------------------------------------
 
 wire [15:0] cdda_l;
@@ -946,18 +1045,6 @@ cdc_vector_handshake_continuous #(
     .data_out({cdda_l, cdda_r})
 );
 
-// The Gravis Ultrasound's samples (gus.sv, clk_sys)
-wire [15:0] gus_l;
-wire [15:0] gus_r;
-
-cdc_vector_handshake_continuous #(
-    .DATA_WIDTH(32)
-) gus_cdc (
-    .clk_in  (clk_sys),
-    .clk_out (clk_audio),
-    .data_in ({sample_gus_l, sample_gus_r}),
-    .data_out({gus_l, gus_r})
-);
 
 wire        speaker_out_audio;
 reg  [16:0] spk;
@@ -1002,25 +1089,12 @@ reg  [16:0] mix_tmp_l;
 reg  [16:0] mix_tmp_r;
 wire [15:0] master_l, master_r, sb_l, sb_r, opl_l, opl_r, cdv_l, cdv_r;
 wire        sb_volume_valid;
-// the Gravis Ultrasound's level (the menu's "GUS volume", static: two flops into clk_audio):
-// its full scale is the output's, the SB16's comes through its mixer (-14 dB master and voice
-// after a reset), so "Full" is loud; -6 dB by default
-wire [1:0]  gus_vol_audio;
+wire [15:0] mt32_lv = mt32_l;            // the volume is applied in the module, before its clip
+wire [15:0] mt32_rv = mt32_r;
 
-synchronizer #(
-    .DATA_WIDTH(2)
-) gus_vol_sync (
-    .clk(clk_audio),
-    .in (gus_vol),
-    .out(gus_vol_audio)
-);
-
-wire [15:0] gus_lv = $signed(gus_l) >>> gus_vol_audio;
-wire [15:0] gus_rv = $signed(gus_r) >>> gus_vol_audio;
-
-// the mix after the SB Pro mixer, the Gravis Ultrasound added (saturating)
-wire [16:0] out_sum_l = {master_l[15], master_l} + {gus_lv[15], gus_lv};
-wire [16:0] out_sum_r = {master_r[15], master_r} + {gus_rv[15], gus_rv};
+// the mix after the SB Pro mixer, the MT-32 added (saturating)
+wire [16:0] out_sum_l = {master_l[15], master_l} + {mt32_lv[15], mt32_lv};
+wire [16:0] out_sum_r = {master_r[15], master_r} + {mt32_rv[15], mt32_rv};
 
 sb_volume #(
     .NUM_CH(8),

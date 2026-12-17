@@ -13,6 +13,10 @@ import os
 import re
 import sys
 
+import la32_lutram
+import la32_share
+import mt32_cm
+
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 GEN = os.path.join(ROOT, "CORE", "gen")
 
@@ -24,7 +28,43 @@ EXTRA = ["z486_MiSTer/sys/video_cleaner.sv"]
 DATA = ["z486/ucode.hex", "z486/pla_entry_rom.hex", "z486/pla_group_entry.hex",
         "z486/x87/x87_ucode.mem"]
 
+# The Roland MT-32 (CORE/sv/mt32_z486.sv): Rollin' Llama's machine (Eivind Bøhler, submodule
+# rollin-llama, GPL-2.0-or-later): its MCS-96 CPU, Roland's board around it, the LA32 wrapper with
+# the PCM fetch and the clock crossings; and mt32-hdl's LA32 and Boss reverb chips (submodule
+# mt32-hdl, GPL-2.0-or-later, the commit rollin-llama pins). Read in place, or from CORE/gen like
+# the z486 sources where a file sets `default_nettype none (its ports all have a net type: the
+# copy only keeps `none from reaching the files read after it). The card's mt32_fetch.sv (PCM
+# from its PSRAM) is not used: the PCM ROM is block RAM in mt32_z486.sv. Nor are its two boards
+# (mt32_board.sv, cm32l_board.sv): CORE/sv/mt32cm_board.sv is both, chosen at run time (the
+# MT-32 or the CM-32L), with the CPU's and the LA32 wrapper's second-generation settings as a
+# run-time input too (tools/mt32_cm.py, in TRANSFORMS below)
+MT32 = ["rollin-llama/hdl/mcs96/mcs96_decode_pkg.sv", "rollin-llama/hdl/mcs96/mcs96_core.sv",
+        "rollin-llama/hdl/mcs96/mcs96_sfr.sv", "rollin-llama/hdl/mcs96/mcs96_top.sv",
+        "rollin-llama/hdl/mcs96/mcs96_pacer.sv",
+        "rollin-llama/hdl/card/rl_afifo.sv", "rollin-llama/hdl/mt32/mt32_xing.sv",
+        "mt32-hdl/rtl/breverb_chip.sv", "mt32-hdl/rtl/la32_chip.sv",
+        "rollin-llama/hdl/mt32/mt32_la32.sv"]
+
 NETTYPE_NONE = re.compile(r"`default_nettype\s+none")
+
+# Whole-file transforms, applied to the copy in CORE/gen before PATCHES: mt32-hdl's LA32 with its
+# wide per-slot state (registers, phases, ramps, stamps, samples: ~14.5K bits) in LUT-RAM instead
+# of flip-flops, cycle for cycle the same chip (tools/la32_lutram.py; 2026-12-14, out of context:
+# the LA32 14,808 -> 7,925 LUTs and 13,718 -> 2,321 flip-flops, mt32-hdl's tools/test.sh 376/376
+# at both latencies with its adversarial and timing benches); before it, its ALOG/LSIN table
+# lookups shared where that is exact by construction (tools/la32_share.py: LSIN's mirror pairs as
+# one lookup, flin's and the pitch's antilog computed once; LSIN 7 -> 4 read ports, falog12 8 -> 5
+# copies; the whole MT-32 15,107 -> 14,804 LUTs out of context; mt32-hdl's tools/test.sh with both
+# PCM ROMs 402/402, Rollin' Llama's mt32top and cm32ltop at their recorded hashes)
+TRANSFORMS = {"mt32-hdl/rtl/la32_chip.sv":
+              lambda text: la32_lutram.transform(la32_share.transform(text)),
+              # the MT-32 or the CM-32L at run time (cm_mode): the CPU's settings, the LA32
+              # wrapper's board generation and reverb tables (tools/mt32_cm.py; Rollin' Llama's
+              # mt32top and cm32ltop at their recorded hashes with mt32cm_board.sv, 2026-12-14)
+              "rollin-llama/hdl/mcs96/mcs96_top.sv": mt32_cm.transform_top,
+              "rollin-llama/hdl/mcs96/mcs96_core.sv": mt32_cm.transform_core,
+              "rollin-llama/hdl/mcs96/mcs96_sfr.sv": mt32_cm.transform_sfr,
+              "rollin-llama/hdl/mt32/mt32_la32.sv": mt32_cm.transform_la32}
 
 # Source changes for the MEGA65, (old, new) pairs that must each occur once.
 # sdram.v: at or below FREQ66 it takes one cycle for tRP and tRCD, which is 15.6 ns at the
@@ -165,84 +205,21 @@ PATCHES = {
         ("\t.vga_dac24         (video_dac24),     // MEGA65 (z486_sources.py)",
          "\t.vga_dac24         (video_dac24),     // MEGA65 (z486_sources.py)\n"
          "\t.vga_dblscan       (video_dblscan),   // MEGA65 (z486_sources.py)"),
-        # The Gravis Ultrasound (CORE/sv/gus.sv around LPC-GUS's gf1.v) at 240-24F and 340-347:
-        # its ports in the I/O read mux, its GF1 cycles hold the adapter (iobus_adapter.sv's
-        # io_hold below), DMA channel 3, and its IRQ line ORed into the PICs' inputs where its
-        # latch puts it; the menu switches it (gus_enable), its samples go to the wrapper's mix.
-# It also takes the writes to AdLib's 388/389 (gus_adl_cs), as a classic card decodes them
-# (Gravis' CARDCHK finds it so); the reads there stay the OPL3's (fm_cs, the read mux).
-        # The menu's "Sound: GUS" takes the Sound Blaster 16 out too (sb_enable): nothing
-        # answers at 220-22F, so its DSP never starts; AdLib's OPL3 at 388 stays (fm_cs)
+        # The menu's Sound Blaster switch (sb_enable): off, nothing answers at 220-22F, so its
+        # DSP never starts; AdLib's OPL3 at 388 stays (fm_cs). (The Gravis Ultrasound that sat
+        # here until the MT32 branch is gone: the Roland MT-32 behind the MPU-401 replaces it.)
         ("    input             fdd_real_speed,   // MEGA65: the images at a real drive's speed",
          "    input             fdd_real_speed,   // MEGA65: the images at a real drive's speed\n"
-         "    input             sb_enable,        // MEGA65: the Sound Blaster 16 is there at 220h\n"
-         "    input             gus_enable,       // MEGA65: the Gravis Ultrasound is there (gus.sv)\n"
-         "    output     [15:0] sample_gus_l,     // MEGA65: its samples (clk_sys)\n"
-         "    output     [15:0] sample_gus_r,     // MEGA65\n"
-         "    output     [15:0] dbg_gus,          // MEGA65: its IRQ and DMA state (gus.sv's dbg)"),
-        ("wire [7:0] iobus_readdata8 =",
-         "// MEGA65: the Gravis Ultrasound (gus.sv; z486_sources.py)\n"
-         "reg         gus_cs;\n"
-         "reg         gus_adl_cs;                // 388/389: the GF1 takes the writes too\n"
-         "wire  [7:0] gus_readdata;\n"
-         "wire        gus_hold;\n"
-         "wire        gus_dma_req, gus_dma_ack, gus_dma_tc;\n"
-         "wire  [7:0] gus_dma_readdata, gus_dma_writedata;\n"
-         "wire [15:0] gus_irq;\n\n"
-         "gus #(.CLK_HZ(SYS_FREQ)) gus (\n"
-         "    .clk               (clk_sys),\n"
-         "    .reset             (rst[15]),\n"
-         "    .enable            (gus_enable),\n"
-         "    .io_cs             (gus_cs),\n"
-         "    .adl_cs            (gus_adl_cs),\n"
-         "    .io_address        (iobus_address),\n"
-         "    .io_read           (iobus_read),\n"
-         "    .io_write          (iobus_write),\n"
-         "    .io_writedata      (iobus_writedata_byte),\n"
-         "    .io_readdata       (gus_readdata),\n"
-         "    .io_hold           (gus_hold),\n"
-         "    .dma_req           (gus_dma_req),\n"
-         "    .dma_ack           (gus_dma_ack),\n"
-         "    .dma_readdata      (gus_dma_readdata),\n"
-         "    .dma_tc            (gus_dma_tc),\n"
-         "    .dma_writedata     (gus_dma_writedata),\n"
-         "    .irq               (gus_irq),\n"
-         "    .sample_l          (sample_gus_l),\n"
-         "    .sample_r          (sample_gus_r),\n"
-         "    .dbg               (dbg_gus)\n"
-         ");\n\n"
-         "wire [7:0] iobus_readdata8 ="),
-        ("\t( sb_cs|fm_cs                            ) ? sound_readdata    :",
-         "\t( gus_cs                                 ) ? gus_readdata      :  // MEGA65\n"
-         "\t( sb_cs|fm_cs                            ) ? sound_readdata    :"),
+         "    input             sb_enable,        // MEGA65: the Sound Blaster 16 is there at 220h"),
         ("\t\tsb_cs         <= ({iobus_address_next[15:4], 4'd0} == 16'h0220);",
-         "\t\tsb_cs         <= sb_enable && ({iobus_address_next[15:4], 4'd0} == 16'h0220);  // MEGA65\n"
-         "\t\tgus_cs        <= gus_enable && (({iobus_address_next[15:4], 4'd0} == 16'h0240) ||\n"
-         "\t\t                                ({iobus_address_next[15:3], 3'd0} == 16'h0340));  // MEGA65\n"
-         "\t\tgus_adl_cs    <= gus_enable && ({iobus_address_next[15:1], 1'b0} == 16'h0388);  // MEGA65"),
-        ("    .direct_handled    (1'b0)\n);",
-         "    .direct_handled    (1'b0),\n"
-         "    .io_hold           (gus_hold)          // MEGA65 (z486_sources.py): the GUS's GF1 cycles\n"
-         ");"),
-        ("\t.dma_5_writedata   (dma_sb_writedata)\n);",
-         "\t.dma_5_writedata   (dma_sb_writedata),\n\n"
-         "\t.dma_3_req         (gus_dma_req),       // MEGA65 (z486_sources.py): the GUS\n"
-         "\t.dma_3_ack         (gus_dma_ack),\n"
-         "\t.dma_3_tc          (gus_dma_tc),\n"
-         "\t.dma_3_readdata    (gus_dma_readdata),\n"
-         "\t.dma_3_writedata   (gus_dma_writedata)  // its DRAM's bytes, sampling's\n"
-         ");"),
-        ("\tinterrupt[15] = irq_15;\nend",
-         "\tinterrupt[15] = irq_15;\n"
-         "\tinterrupt     = interrupt | gus_irq;   // MEGA65 (z486_sources.py): the GUS's line\n"
-         "end"),
+         "\t\tsb_cs         <= sb_enable && ({iobus_address_next[15:4], 4'd0} == 16'h0220);  // MEGA65"),
         # The NE2000 (CORE/sv/ne2000_z486.sv: georgemog's ao486 port of apolkosnik's Minimig
         # model, its network side in hardware) at 300-31F, IRQ 10: its ports in the read mux,
-        # its accesses hold the adapter (with the GUS's), the adapter's byte enables tell it a
-        # word from a byte at its data port, and the MAC's streams (eth_port.vhd, clk50) pass
-        # through; the menu switches it (ne2k_enable)
-        ("    output     [15:0] dbg_gus,          // MEGA65: its IRQ and DMA state (gus.sv's dbg)",
-         "    output     [15:0] dbg_gus,          // MEGA65: its IRQ and DMA state (gus.sv's dbg)\n"
+        # its accesses hold the adapter, the adapter's byte enables tell it a word from a byte
+        # at its data port, and the MAC's streams (eth_port.vhd, clk50) pass through; the menu
+        # switches it (ne2k_enable)
+        ("    input             sb_enable,        // MEGA65: the Sound Blaster 16 is there at 220h",
+         "    input             sb_enable,        // MEGA65: the Sound Blaster 16 is there at 220h\n"
          "    input             ne2k_enable,      // MEGA65: the NE2000 is there (ne2000_z486.sv)\n"
          "    input      [47:0] ne2k_mac,         // MEGA65: its station address (eth_port.vhd)\n"
          "    input             eth_clk50,        // MEGA65: eth_port.vhd's MAC streams (clk50)\n"
@@ -292,23 +269,24 @@ PATCHES = {
          "    .tx_busy           (eth_tx_busy)\n"
          ");\n\n"
          "wire [7:0] iobus_readdata8 ="),
-        ("\t( gus_cs                                 ) ? gus_readdata      :  // MEGA65\n",
+        ("\t( sb_cs|fm_cs                            ) ? sound_readdata    :",
          "\t( ne2k_cs                                ) ? ne2k_readdata     :  // MEGA65\n"
-         "\t( gus_cs                                 ) ? gus_readdata      :  // MEGA65\n"),
-        ("\t\tgus_adl_cs    <= gus_enable && ({iobus_address_next[15:1], 1'b0} == 16'h0388);  // MEGA65",
-         "\t\tgus_adl_cs    <= gus_enable && ({iobus_address_next[15:1], 1'b0} == 16'h0388);  // MEGA65\n"
+         "\t( sb_cs|fm_cs                            ) ? sound_readdata    :"),
+        ("\t\tsb_cs         <= sb_enable && ({iobus_address_next[15:4], 4'd0} == 16'h0220);  // MEGA65",
+         "\t\tsb_cs         <= sb_enable && ({iobus_address_next[15:4], 4'd0} == 16'h0220);  // MEGA65\n"
          "\t\tne2k_cs       <= ne2k_enable && ({iobus_address_next[15:5], 5'd0} == 16'h0300);  // MEGA65"),
-        ("    .io_hold           (gus_hold)          // MEGA65 (z486_sources.py): the GUS's GF1 cycles\n);",
-         "    .io_hold           (gus_hold | ne2k_hold), // MEGA65 (z486_sources.py): the GUS's GF1 cycles,\n"
-         "                                           // the NE2000's accesses\n"
+        ("    .direct_handled    (1'b0)\n);",
+         "    .direct_handled    (1'b0),\n"
+         "    .io_hold           (ne2k_hold),        // MEGA65 (z486_sources.py): the NE2000's accesses\n"
          "    .io_cpu_be         (iobus_cpu_be)      // MEGA65: the NE2000's word or byte\n"
          ");"),
-        ("\tinterrupt     = interrupt | gus_irq;   // MEGA65 (z486_sources.py): the GUS's line\n",
-         "\tinterrupt     = interrupt | gus_irq;   // MEGA65 (z486_sources.py): the GUS's line\n"
-         "\tinterrupt[10] = interrupt[10] | ne2k_irq;  // MEGA65 (z486_sources.py): the NE2000\n"),
+        ("\tinterrupt[15] = irq_15;\nend",
+         "\tinterrupt[15] = irq_15;\n"
+         "\tinterrupt[10] = interrupt[10] | ne2k_irq;  // MEGA65 (z486_sources.py): the NE2000\n"
+         "end"),
     ],
-    # iobus_adapter.sv: a byte cycle waits in S_WAITn while io_hold is high (the GUS's GF1
-    # cycles: IOCHRDY on its voice registers and DRAM peek/poke, gus.sv); nothing else holds it
+    # iobus_adapter.sv: a byte cycle waits in S_WAITn while io_hold is high (the NE2000's
+    # accesses, ne2000_z486.sv); nothing else holds it
     "z486_MiSTer/src/iobus_adapter.sv": [
         ("    input              ide_hold,          // fast-read data port: word not yet from the HPS",
          "    input              ide_hold,          // fast-read data port: word not yet from the HPS\n"
@@ -1286,6 +1264,70 @@ RESET_PATCHES = {
 for _rel, _patches in RESET_PATCHES.items():
     PATCHES.setdefault(_rel, []).extend(_patches)
 
+# Rollin' Llama's mt32_la32.sv: the menu's MT-32 volume BEFORE the wrapper's 16-bit clip of the dry
+# sound plus the reverb return (pre_shift: 0, -6, -12 dB). Applied after it, the volume could not
+# stop a loud song (General MIDI rock through Windows) from clipping, on the CM-32L the more (its
+# master volume is the VCA, after the clip); 0 is the card's mix bit for bit (2026-12-16)
+#
+# And the menu's "MT-32 output" (2026-12-17). On its way to the DAC the LA32's 16-bit sum is
+# doubled in the real boards' bit order (mt32-hdl la32_chip.sv fG1/fG2, Munt's GENERATION1/2): its
+# bit 14 dropped (MT-32) or moved to bit 0 (CM-32L), so a peak beyond half the range WRAPS - a
+# click at any volume, the same song crackling at -12 dB. Clean (dac_clean 1, the default) is
+# Munt's default instead (NICE, DOSBox and ScummVM): the chip hands out the plain sums (dac_pure)
+# and the wrapper doubles them in its 32-bit mix, AFTER the volume, so -6 dB never clips; the
+# reverb keeps its 16-bit side (the MT-32's return doubled here too, the CM-32L's input clipped
+# in the chip, Munt's NICE). dac_clean 0 is the chip's and the card's output bit for bit.
+MT32_VOL_PATCHES = {
+    "rollin-llama/hdl/mt32/mt32_la32.sv": [
+        ("    input  wire        root_rst,\n",
+         "    input  wire        root_rst,\n"
+         "    input  wire [1:0]  pre_shift,     // z486 (z486_sources.py): the volume before the clip\n"
+         "    input  wire        dac_clean,     // z486: 1 = the LA32's plain sums, doubled after the volume\n"),
+        ("        .gen2    (gen2_e),\n",
+         "        .gen2    (gen2_e),\n"
+         "        .dac_pure(dac_clean),\n"),
+        ("    wire signed [31:0] wg_l = (32'($signed(h_ret_l)) * 32'sd174) >>> 8;",
+         "    wire signed [31:0] wg_l = ((32'($signed(h_ret_l)) <<< (dac_clean && !gen2_e)) * 32'sd174) >>> 8;"),
+        ("    wire signed [31:0] wg_r = (32'($signed(h_ret_r)) * 32'sd174) >>> 8;",
+         "    wire signed [31:0] wg_r = ((32'($signed(h_ret_r)) <<< (dac_clean && !gen2_e)) * 32'sd174) >>> 8;"),
+        ("    assign mix_l = clip16(32'($signed(h_dry_l)) + 32'($signed(h_send_l)) + wg_l);",
+         "    assign mix_l = clip16($signed(((32'($signed(h_dry_l)) + 32'($signed(h_send_l))) <<< dac_clean) + wg_l) >>> pre_shift);"),
+        ("    assign mix_r = clip16(32'($signed(h_dry_r)) + 32'($signed(h_send_r)) + wg_r);",
+         "    assign mix_r = clip16($signed(((32'($signed(h_dry_r)) + 32'($signed(h_send_r))) <<< dac_clean) + wg_r) >>> pre_shift);"),
+    ],
+    # (on la32_share's and la32_lutram's text: PATCHES apply after TRANSFORMS)
+    "mt32-hdl/rtl/la32_chip.sv": [
+        ("    input  wire         gen2,\n",
+         "    input  wire         gen2,\n"
+         "    input  wire         dac_pure,   // z486 (z486_sources.py): the plain sums, no DAC bit order\n"),
+        ("        return (w & 16'h8000) | ({w[14:0], 1'b0} & 16'h7FFE) | {15'b0, w[14]};\n"
+         "    endfunction\n",
+         "        return (w & 16'h8000) | ({w[14:0], 1'b0} & 16'h7FFE) | {15'b0, w[14]};\n"
+         "    endfunction\n"
+         "    // z486: Munt's NICE - doubled, clipped instead of wrapped\n"
+         "    function automatic logic signed [15:0] fnice(input logic signed [15:0] w);\n"
+         "        if (w > 16'sd16383)  return 16'sd32767;\n"
+         "        if (w < -16'sd16384) return -16'sd32768;\n"
+         "        return {w[14:0], 1'b0};\n"
+         "    endfunction\n"),
+        ("                    if (!gen2) begin\n"
+         "                        o_dry_l <= $signed(fG1(acc_dl));\n",
+         "                    if (dac_pure) begin\n"
+         "                        // z486: the sums as they are (mt32_la32 doubles them after the\n"
+         "                        // volume, the MT-32's reverb return too); the CM-32L's reverb\n"
+         "                        // input, 16 bits after the DAC, as Munt's NICE\n"
+         "                        o_dry_l <= acc_dl;  o_dry_r <= acc_dr;\n"
+         "                        o_snd_l <= acc_sl;  o_snd_r <= acc_sr;\n"
+         "                        o_rvi_l <= gen2 ? fnice(acc_sl) : acc_sl;\n"
+         "                        o_rvi_r <= gen2 ? fnice(acc_sr) : acc_sr;\n"
+         "                        o_ret_l <= rvout_l; o_ret_r <= rvout_r;\n"
+         "                    end else if (!gen2) begin\n"
+         "                        o_dry_l <= $signed(fG1(acc_dl));\n"),
+    ],
+}
+for _rel, _patches in MT32_VOL_PATCHES.items():
+    PATCHES.setdefault(_rel, []).extend(_patches)
+
 
 def _manifest(path, base, skip=None):
     out = []
@@ -1301,11 +1343,11 @@ def sources():
     """The z486 sources in compile order, as paths relative to the repository root."""
     cpu = _manifest("z486/boards/common/rtl_sources.f", "z486", skip="boards/common/")
     pc = _manifest("ooc/pc_sources.f", "z486_MiSTer")
-    return cpu + pc + EXTRA
+    return cpu + pc + EXTRA + MT32
 
 
 def needs_patch(rel):
-    return rel in PATCHES or \
+    return rel in PATCHES or rel in TRANSFORMS or \
         bool(NETTYPE_NONE.search(open(os.path.join(ROOT, rel), errors="replace").read()))
 
 
@@ -1323,6 +1365,8 @@ def write_patched():
         dst = os.path.join(GEN, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         new = NETTYPE_NONE.sub("`default_nettype wire", text)
+        if rel in TRANSFORMS:
+            new = TRANSFORMS[rel](new)
         for old, rep in PATCHES.get(rel, []):
             if new.count(old) != 1:
                 sys.exit("%s: the patch no longer applies: %s" % (rel, old))

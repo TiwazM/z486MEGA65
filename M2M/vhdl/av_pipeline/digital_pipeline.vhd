@@ -679,12 +679,15 @@ begin
    -- gamma, scanlines on the core's own lines (ascal's o_vline_frac) at any scale, a phosphor
    -- mask, glow. All off: the picture as it was, 12 clocks later (registered: the overlay's
    -- blending behind it is this domain's slowest path).
+   -- z486 MT32 (2026-12-14): the glow is tied off here (not before the clock crossing, which
+   -- synthesis does not optimize through), so its line buffers and multipliers go: -173 LUTs,
+   -- 3 block RAM tiles, 6 DSPs (crt_post alone, out of context); hdmi_crt_i(2) is unused.
    i_crt_post : entity work.crt_post
       port map (
          clk_i    => hdmi_clk_i,
          sl_i     => hdmi_scanlines_i,
          mask_i   => hdmi_crt_i(1 downto 0),
-         glow_i   => hdmi_crt_i(2),
+         glow_i   => '0',
          gamma_i  => hdmi_crt_i(3),
          soft_i   => hdmi_crt_i(4),
          tv_i     => hdmi_crt_i(5),

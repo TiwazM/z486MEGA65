@@ -284,7 +284,9 @@ Part of [z486MEGA65](../README.md). How the core is put together: the plan, then
   pixel a clock: CRT colours (gamma 1.15 and 1/8 less saturation), scanlines,
   a soft beam ([1 4 6 4 1] / 16 across), a phosphor mask by output pixel
   (MiSTer's shadowmask.sv way, at half strength) and glow (what is above 96,
-  blurred over 7 pixels and this and two lines up, half of it added back). The
+  blurred over 7 pixels and this and two lines up, half of it added back; tied
+  off in the MT32 branch, `glow_i => '0'` in digital_pipeline.vhd, for the
+  MT-32's room: -173 LUTs, 3 block RAM tiles, 6 DSPs). The
   scanlines sit on the PC's own lines at any scale: ascal passes each output
   line's place between two input lines (its vertical fraction, `o_vline_frac`)
   and the input line's lowest bit (`o_vline_odd`) with the pixels, and the
@@ -706,7 +708,67 @@ Part of [z486MEGA65](../README.md). How the core is put together: the plan, then
   (7.9 with the L2, 7.8 without it). Placed on the 8 + 8 KB layout
   (incremental) it met the real 66 MHz by only 0.083 ns, its slowest paths the
   address unit's as ever; placed fresh, 0.471 ns.
-- Gravis Ultrasound (`CORE/sv/gus.sv`, 2026-11-16): nukeykt's LPC-GUS GF1
+- Roland MT-32 (`CORE/sv/mt32_z486.sv`, the MT32 branch, 2026-12-14; it
+  replaces the Gravis Ultrasound below): Rollin' Llama's MT-32 (Eivind Bøhler,
+  submodules `rollin-llama` and `mt32-hdl`, GPL-2.0-or-later) behind
+  z486_MiSTer's MPU-401 at 330h. Roland's v1.07 control firmware runs on its
+  MCS-96 core in Roland's first-edition board (`mt32_board.sv`: 64 KB control
+  ROM, 32 KB SRAM, the LCD port), which drives mt32-hdl's LA32 and Boss reverb
+  (bit for bit Munt's output). `mt32_z486.sv` is the card top
+  (`hdl/card/rl_top_mt32.sv`) without the card's shell:
+  - clocks: the CPU and board on clk.vhd's CLKOUT3, 47.143 MHz (660/14; the
+    card: 49.152), the pacer at 14/165 for exactly 4.000 M state times a
+    second; the LA32 and reverb on clk_audio (24.558 MHz, the 32 kHz tick a
+    768-clock divider: 31.977 kHz). The pair is not related as on the card
+    (exactly 2:1, timed): CORE.xdc bounds the crossings to one destination
+    period; every crossing is async-safe by construction.
+  - MIDI: the MPU's `mpu_uart_tx` (31250 baud, paced by its FIFO), received
+    on clk_ctrl and into the card's pacing FIFO (one byte per 1288 state
+    times into the CPU's serial port), drained from the firmware's sign-on on.
+  - the release: `run` (the menu has it, its ROMs are in, the loader empty) and
+    an engine tick; turbo boot (a state time a clock) until the sign-on ("vol:"
+    on the LCD), at most 178 ms.
+  - the ROMs: QNICE (`m2m-rom.asm` MT32_LOAD, after the PC is released: the
+    loader is held in reset with the PC) writes `/z486/mt32ctrl.rom` and
+    `/z486/mt32pcm.rom` word by word into C_DEV_PC_MT32 (mega65.vhd: an async
+    FIFO into main_clk); `z486_mega65.sv`'s loader puts control ROM words into
+    the board's block RAM (a toggle into clk_ctrl) and PCM words into the PCM
+    block RAM.
+  - the PCM ROM: 256K x 16 of block RAM in `mt32_z486.sv` (128 tiles, the GUS's
+    sample RAM's), written on clk_sys in the engine's bit order (the card keeps
+    its PSRAM image shuffled, `docs/transforms.js` shufflePcm:
+    `{lo[7], hi[6], lo[6:0], hi[5:0], hi[7]}`, wired at the write), read on
+    clk_audio: it answers the LA32 wrapper's PCM channel (mt32_fetch's
+    protocol; `mt32_fetch.sv` itself is not used) in two clocks, up to three
+    reads queued, so a read never waits for memory (mt32-hdl's DECISIONS.md:
+    32 playing PCM voices fit a tick only with a store of 6 clocks or less).
+    To fit (2026-12-14: 243.5 + 128 = 371.5 of 364 tiles), QNICE gave up 12
+    tiles it never used: 4 code banks instead of 8 (`make_banks.py`; the
+    firmware uses 3; 8 tiles) and a 24K-word RAM instead of 32K (`qnice.vhd`
+    maps 0xA000-0xFFFF onto 0..0x5FFF with no adder; 4 tiles): 359.5.
+  - the LA32 in LUT-RAM (`tools/la32_lutram.py`, applied by `z486_sources.py` to
+    the copy in `CORE/gen`; the submodule stays upstream's): mt32-hdl keeps 32
+    slots' registers, phases, ramps, event stamps and samples (~14.5K bits) in
+    flip-flops, written by the tick at [cur], the register port at [wslot] and a
+    reset loop at all slots at once, read at single indices: 22K LUTs for the
+    MT-32, and the first build placed at 98.2 % of the slices with the PC's
+    clock at -0.76 ns (decoder -> prefetch, two thirds routing), routing at
+    -2.17. Now each wide array is a 32-entry RAM with one write port: a write is
+    registered and lands a clock later, every read is merged with that write in
+    flight, so each read sees what the flip-flop held, cycle for cycle; the
+    reset's clear is a 32-clock sweep from the start of a reset (busy meanwhile).
+    The tick and the register port never write one array in one clock
+    (mt32_la32 writes registers between ticks; tb_irqrace's mid-tick ramp writes
+    touch arrays the tick only reads; checked in simulation). mt32-hdl's
+    tools/test.sh with it: 376/376 at both memory latencies, the mid-tick read
+    gate, tb_irqrace, live_o, the timing gate (worst 548 of 608, as before).
+    Out of context: the LA32 14,808 -> 7,925 LUTs, 13,718 -> 2,321 flip-flops;
+    the MT-32 21,746 -> 14,860 LUTs, 17,249 -> 5,806 flip-flops.
+  - reset: the core's hard reset only (`reset_meta`), not the 8042's: a PC
+    reset leaves the MT-32 running. Its samples are 0 while its CPU is held.
+  - bench: `CORE/sim/run_mt32.sh` (the ROM fill and the MIDI receiver; the
+    CPU needs the ROMs to boot).
+- Gravis Ultrasound (until the MT32 branch; `CORE/sv/gus.sv`, 2026-11-16): nukeykt's LPC-GUS GF1
   model (`CORE/sv/gus/gf1.v`, unchanged, GPL-2.0-or-later; built from a die
   shot) with the card around it, as its `gf1_lpc.v` is for a PC's LPC bus:
   ports at 240h (the GF1 at 2x6, 2x8, 2x9, 2xA, 2xC, 2xE, 3x2-3x5, 3x7; the mix

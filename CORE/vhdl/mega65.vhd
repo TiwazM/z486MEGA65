@@ -390,13 +390,15 @@ constant C_MENU_JOY_COUNT     : natural := 71;  -- the game port counts reads (7
 constant C_MENU_JOY_RAMP      : natural := 76;  -- the axes from the ramp, 0.35 s (75: Digital, the default)
 constant C_MENU_JOY_RAMP_SLOW : natural := 77;  -- the axes from the ramp, 0.7 s
 constant C_MENU_JOY_SNAP      : natural := 79;  -- with a ramp: back to centre at once (default off)
-constant C_MENU_SND_SB        : natural := 85;  -- Sound: the SB16 alone (no Gravis Ultrasound)
-constant C_MENU_SND_GUS       : natural := 86;  -- Sound: the GUS alone (87: both, the default)
-constant C_MENU_GUSV_FULL     : natural := 91;  -- GUS volume: full (92: -6 dB, the default)
-constant C_MENU_GUSV_12       : natural := 93;  -- GUS volume: -12 dB
-constant C_MENU_NET           : natural := 96;  -- the NE2000 and the Ethernet port (default off)
-constant C_MENU_W32           : natural := 97;  -- the VGA is an ET4000/W32i (default on; CORE/sv/w32)
-constant C_MENU_RESET         : natural := 100; -- momentary: m2m-rom.asm resets through the CSR
+constant C_MENU_SND_SB        : natural := 85;  -- Sound: the SB16 alone (no MT-32)
+constant C_MENU_SND_MT32      : natural := 86;  -- Sound: the MT-32 alone (87: both, the default)
+constant C_MENU_MT32M_CM      : natural := 92;  -- MT-32 model: the CM-32L (91: the MT-32, the default)
+constant C_MENU_MT32O_AUTH    : natural := 97;  -- MT-32 output: the real DAC's bit order (96: clean, the default)
+constant C_MENU_MT32V_FULL    : natural := 101; -- MT-32 volume: full (102: -6 dB, the default)
+constant C_MENU_MT32V_12      : natural := 103; -- MT-32 volume: -12 dB
+constant C_MENU_NET           : natural := 106; -- the NE2000 and the Ethernet port (default off)
+constant C_MENU_W32           : natural := 107; -- the VGA is an ET4000/W32i (default on; CORE/sv/w32)
+constant C_MENU_RESET         : natural := 110; -- momentary: m2m-rom.asm resets through the CSR
 
 -- The internal floppy drive as a PC drive writes (fdd_phys.vhd); false: a read-only build
 constant C_FDD_WRITE          : boolean := true;
@@ -413,6 +415,7 @@ signal main_rst               : std_logic;
 signal video_clk              : std_logic;
 signal video_rst              : std_logic;
 signal audio_clk              : std_logic;
+signal mt32_clk               : std_logic;   -- 47.143 MHz: the MT-32's CPU (clk.vhd CLKOUT3)
 signal main_pc_reset          : std_logic;
 signal main_pc_reset_d        : std_logic := '0';
 signal main_led_hd            : natural range 0 to CORE_CLK_SPEED / 25 := 0;   -- drive LED hold
@@ -421,7 +424,32 @@ signal main_led_req_d         : std_logic := '0';                  -- main_disk_
 signal main_rtc_sync          : std_logic := '0';   -- the PC restarts: its CMOS time again
 signal main_hr_rst            : std_logic;
 signal main_cpu_slow          : std_logic := '0';
-signal main_gus_vol           : std_logic_vector(1 downto 0);    -- the menu's GUS volume: dB / 6
+signal main_mt32_vol          : std_logic_vector(1 downto 0);    -- the menu's MT-32 volume: dB / 6
+-- The MT-32's ROMs from QNICE (C_DEV_PC_MT32): one word per write through an async FIFO into
+-- main_clk ({crom, address, data}), then CTL 0x0056 bit 0 (they are in)
+signal qnice_mt32_push        : std_logic := '0';
+signal qnice_mt32_done        : std_logic := '0';   -- this write is in the FIFO
+signal qnice_mt32_din         : std_logic_vector(35 downto 0) := (others => '0');
+signal qnice_mt32_full        : std_logic;
+signal qnice_mt32_sel         : std_logic;
+signal qnice_mt32_ok          : std_logic := '0';
+signal main_mt32_ok           : std_logic;
+signal qnice_mt32_cm          : std_logic := '0';   -- CTL 0x0056 bit 1: the CM-32L
+signal main_mt32_cm           : std_logic;
+signal qnice_mt32_sfx         : std_logic := '0';   -- CTL 0x0056 bit 2: its effects in HyperRAM
+signal main_mt32_sfx          : std_logic;
+-- the MT-32's HyperRAM reads (the CM-32L's sound effects, mt32_hrarb.vhd; main_clk)
+signal main_mt32_hr_req       : std_logic;
+signal main_mt32_hr_addr      : std_logic_vector(19 downto 0);
+signal main_mt32_hr_acc       : std_logic;
+signal main_mt32_hr_val       : std_logic;
+signal main_mt32_hr_data      : std_logic_vector(63 downto 0);
+signal mt32_diag              : std_logic_vector(31 downto 0);   -- frames repeated, ticks dropped
+signal qnice_mt32_diag        : std_logic_vector(31 downto 0);
+signal main_mt32_dout         : std_logic_vector(35 downto 0);
+signal main_mt32_empty        : std_logic;
+signal main_mt32_ready        : std_logic;
+signal main_mt32_take         : std_logic;
 -- The Ethernet port (eth_port.vhd) behind the NE2000 (ne2000_z486.sv in system.sv): its
 -- streams and its clock (eth_clk50, its own MMCM)
 signal eth_clk50              : std_logic;
@@ -508,8 +536,8 @@ signal main_dbg_sb_out_dif    : std_logic_vector(15 downto 0);   -- by how much,
 signal main_dbg_sb_out_why    : std_logic_vector(1 downto 0);    -- for what
 signal main_dbg_pic           : std_logic_vector(47 downto 0);   -- the PICs' IRR, ISR, IMR
 signal main_dbg_irq           : std_logic_vector(15 downto 0);   -- the IRQ lines into them
-signal main_dbg_gus           : std_logic_vector(15 downto 0);   -- the GUS's IRQ, DMA state
-signal qnice_dbg_gus          : std_logic_vector(15 downto 0);
+signal mt32_dbg               : std_logic_vector(15 downto 0);   -- the MT-32's state (mt32_clk)
+signal qnice_dbg_mt32         : std_logic_vector(15 downto 0);
 signal main_dbg_w32           : std_logic_vector(31 downto 0);   -- the W32i: CR30, CR36, depth, window
 signal qnice_dbg_w32          : std_logic_vector(31 downto 0);
 signal main_dbg_ps2           : std_logic_vector(15 downto 0);   -- the 8042's state
@@ -537,7 +565,7 @@ signal main_iot_stall_p       : std_logic := '0';
 signal main_iot_freeze_p      : std_logic := '0';
 signal main_iot_imr           : std_logic_vector(7 downto 0) := x"FF";  -- the last write to 21
 signal main_iot_imr2          : std_logic_vector(7 downto 0) := x"FF";  -- and to A1
-signal main_iot_gl_d          : std_logic_vector(15 downto 0) := (others => '0');  -- GUS mode:
+signal main_iot_gl_d          : std_logic_vector(15 downto 0) := (others => '0');  -- MPU mode:
 signal main_iot_gl_p          : std_logic_vector(15 downto 0) := (others => '0');  -- IRQ changes
 signal main_iot_cwait         : unsigned(15 downto 0) := (others => '0');  -- us a command waits
 signal main_iot_cdef          : unsigned(15 downto 0) := (others => '0');
@@ -557,7 +585,7 @@ signal main_iot_owhy          : std_logic_vector(1 downto 0) := (others => '0');
 -- 24: the Sound Blaster DSP's output stage off (z486_mega65.sv's sb_soft), 25: the trace
 -- quiet: no DMA flip-flop clears (0Ch, D8h) or DMA status reads (08h, D0h), which a driver
 -- polling its position writes and reads every few hundred microseconds, 26: the timer too,
--- 27: the GUS mode (its ports, its IRQ line; not the timer's, keyboard's and mouse's IRQs)
+-- 27: the MPU mode (its ports, the IRQ lines; not the timer's, keyboard's and mouse's IRQs)
 signal main_iot_arm           : std_logic_vector(27 downto 0);
 signal main_iot_arm_d         : std_logic_vector(27 downto 0) := (others => '0');
 signal main_iot_stat          : std_logic_vector(17 downto 0);
@@ -692,6 +720,15 @@ signal main_ddram_din         : std_logic_vector(63 downto 0);
 signal main_ddram_be          : std_logic_vector(7 downto 0);
 signal main_ddram_we          : std_logic;
 signal main_hr_addr           : std_logic_vector(19 downto 0);  -- HyperRAM, 64-bit words
+signal main_arb_write         : std_logic;                      -- mt32_hrarb -> avm_fifo
+signal main_arb_read          : std_logic;
+signal main_arb_addr          : std_logic_vector(19 downto 0);
+signal main_arb_wdata         : std_logic_vector(63 downto 0);
+signal main_arb_be            : std_logic_vector(7 downto 0);
+signal main_arb_burst         : std_logic_vector(7 downto 0);
+signal main_arb_rdata         : std_logic_vector(63 downto 0);
+signal main_arb_rdv           : std_logic;
+signal main_arb_wait          : std_logic;
 
 signal hr_wide_write          : std_logic;
 signal hr_wide_read           : std_logic;
@@ -791,6 +828,7 @@ component z486_mega65 is
       clk_sys            : in    std_logic;
       clk_audio          : in    std_logic;
       clk_sdram          : in    std_logic;
+      clk_mt32           : in    std_logic;
       reset              : in    std_logic;
       video_ce           : out   std_logic;
       video_r            : out   std_logic_vector(7 downto 0);
@@ -860,8 +898,22 @@ component z486_mega65 is
       joy_off            : in    std_logic;
       joy_count          : in    std_logic;
       sb_enable          : in    std_logic;
-      gus_enable         : in    std_logic;
-      gus_vol            : in    std_logic_vector(1 downto 0);
+      mt32_enable        : in    std_logic;
+      mt32_vol           : in    std_logic_vector(1 downto 0);
+      mt32_clean         : in    std_logic;
+      mt32_ld_valid      : in    std_logic;
+      mt32_ld_ready      : out   std_logic;
+      mt32_ld_crom       : in    std_logic;
+      mt32_ld_addr       : in    std_logic_vector(18 downto 0);
+      mt32_ld_data       : in    std_logic_vector(15 downto 0);
+      mt32_roms_ok       : in    std_logic;
+      mt32_cm            : in    std_logic;
+      mt32_sfx           : in    std_logic;
+      mt32_hr_req        : out   std_logic;
+      mt32_hr_addr       : out   std_logic_vector(19 downto 0);
+      mt32_hr_acc        : in    std_logic;
+      mt32_hr_val        : in    std_logic;
+      mt32_hr_data       : in    std_logic_vector(63 downto 0);
       ne2k_enable        : in    std_logic;
       ne2k_mac           : in    std_logic_vector(47 downto 0);
       w32_on             : in    std_logic;
@@ -923,7 +975,8 @@ component z486_mega65 is
       inta_hold          : in    std_logic;
       dbg_pic            : out   std_logic_vector(47 downto 0);
       dbg_irq            : out   std_logic_vector(15 downto 0);
-      dbg_gus            : out   std_logic_vector(15 downto 0);
+      dbg_mt32           : out   std_logic_vector(15 downto 0);
+      dbg_mt32_diag      : out   std_logic_vector(31 downto 0);
       dbg_ps2            : out   std_logic_vector(15 downto 0);
       dbg_ps2_fifo       : out   std_logic_vector(15 downto 0);
       dbg_inta_bad       : out   std_logic_vector(15 downto 0);
@@ -1026,6 +1079,7 @@ begin
          video_rst_o       => video_rst,
          audio_clk_o       => audio_clk,       -- 24.556 MHz
          sdram_clk_o       => main_sdram_clk,  -- 66 MHz, 292.5 degrees + the fine phase
+         mt32_clk_o        => mt32_clk,        -- 47.143 MHz, the MT-32's CPU
          sdram_ps_target_i => qnice_sdram_ps_target,
          sdram_ps_pos_o    => sdram_ps_pos
       ); -- clk_gen
@@ -1214,10 +1268,10 @@ begin
          dst_data_o => qnice_phys_snap
       ); -- i_cdc_phys_snap
 
-   -- the menu's GUS volume as an arithmetic shift of its samples (z486_mega65.sv)
-   main_gus_vol <= "00" when main_osm_control_i(C_MENU_GUSV_FULL) = '1' else
-                   "10" when main_osm_control_i(C_MENU_GUSV_12) = '1' else
-                   "01";
+   -- the menu's MT-32 volume as an arithmetic shift of its samples (z486_mega65.sv)
+   main_mt32_vol <= "00" when main_osm_control_i(C_MENU_MT32V_FULL) = '1' else
+                    "10" when main_osm_control_i(C_MENU_MT32V_12) = '1' else
+                    "01";
 
    i_z486 : z486_mega65
       generic map (
@@ -1227,6 +1281,7 @@ begin
          clk_sys            => main_clk,
          clk_audio          => audio_clk,
          clk_sdram          => main_sdram_clk,
+         clk_mt32           => mt32_clk,
          reset              => main_pc_reset,
 
          video_ce           => video_ce_o,
@@ -1305,12 +1360,29 @@ begin
          joy_off            => main_osm_control_i(C_MENU_JOY_OFF),
          -- the menu's joystick "Timing": Count (every 201h read counts the axes down)
          joy_count          => main_osm_control_i(C_MENU_JOY_COUNT),
-         -- the menu's "Sound": SB16, GUS or both (the default); each card is there unless the
-         -- other one is chosen alone
-         sb_enable          => not main_osm_control_i(C_MENU_SND_GUS),
-         gus_enable         => not main_osm_control_i(C_MENU_SND_SB),
-         -- the menu's "GUS volume": full, -6 dB (the default) or -12 dB
-         gus_vol            => main_gus_vol,
+         -- the menu's "Sound": SB16, MT-32 or both (the default); each is there unless the
+         -- other one is chosen alone (the MPU-401 at 330h stays: without the MT-32 its MIDI
+         -- goes nowhere)
+         sb_enable          => not main_osm_control_i(C_MENU_SND_MT32),
+         mt32_enable        => not main_osm_control_i(C_MENU_SND_SB),
+         -- the menu's "MT-32 volume": full, -6 dB (the default) or -12 dB
+         mt32_vol           => main_mt32_vol,
+         -- the menu's "MT-32 output": clean (the default) or the real DAC's bit order
+         mt32_clean         => not main_osm_control_i(C_MENU_MT32O_AUTH),
+         -- the MT-32's ROMs (C_DEV_PC_MT32 below)
+         mt32_ld_valid      => not main_mt32_empty,
+         mt32_ld_ready      => main_mt32_ready,
+         mt32_ld_crom       => main_mt32_dout(35),
+         mt32_ld_addr       => main_mt32_dout(34 downto 16),
+         mt32_ld_data       => main_mt32_dout(15 downto 0),
+         mt32_roms_ok       => main_mt32_ok,
+         mt32_cm            => main_mt32_cm,
+         mt32_sfx           => main_mt32_sfx,
+         mt32_hr_req        => main_mt32_hr_req,
+         mt32_hr_addr       => main_mt32_hr_addr,
+         mt32_hr_acc        => main_mt32_hr_acc,
+         mt32_hr_val        => main_mt32_hr_val,
+         mt32_hr_data       => main_mt32_hr_data,
          -- the menu's "Network card": the NE2000 at 300h, IRQ 10, on the Ethernet port
          ne2k_enable        => main_osm_control_i(C_MENU_NET),
          ne2k_mac           => eth_mac,
@@ -1385,7 +1457,8 @@ begin
          inta_hold          => not main_iot_arm(20),
          dbg_pic            => main_dbg_pic,
          dbg_irq            => main_dbg_irq,
-         dbg_gus            => main_dbg_gus,
+         dbg_mt32           => mt32_dbg,
+         dbg_mt32_diag      => mt32_diag,
          dbg_ps2            => main_dbg_ps2,
          dbg_ps2_fifo       => main_dbg_ps2_fifo,
          dbg_inta_bad       => main_dbg_inta_bad,
@@ -1983,8 +2056,8 @@ begin
    -- Started with main_iot_arm(27) and (26) ("vga", both bits 3 and 4 of 0x0004), kinds 0 and 1
    -- are the VGA's ports (3B0-3DF, the reads but the input status 3BA/3DA, which drivers poll)
    -- and the ET4000/W32's (21xx), nothing else: a display driver's mode set, its bank switches.
-   -- Started with main_iot_arm(27) ("gus") alone, kinds 0 and 1 are the Gravis Ultrasound's ports
-   -- (240-24F, 340-347; every write, the reads as kind 1), the DMA controllers and the PICs as
+   -- Started with main_iot_arm(27) ("mpu") alone, kinds 0 and 1 are the MPU-401's ports (330h
+   -- and 331h, the MT-32's MIDI; every write, the reads as kind 1), the DMA controllers and the PICs as
    -- above but for the timer's, keyboard's and mouse's interrupts (specific ends of IRQ 0, 1,
    -- 12 and the cascade, mask changes of IRQ 0-2 and 12: Windows' VPICD masks, ends and
    -- unmasks IRQ 0 every tick, 1024 entries would be 18 seconds of it), the 8042, the Sound
@@ -2020,17 +2093,17 @@ begin
          return p(15 downto 4) = x"03B" or p(15 downto 4) = x"03C" or p(15 downto 4) = x"03D" or
                 p(15 downto 8) = x"21";
       end function vga_port;
-      -- the GUS mode (main_iot_arm(27))
-      function gus_port (p : std_logic_vector(15 downto 0)) return boolean is
+      -- the MPU mode (main_iot_arm(27))
+      function mpu_port (p : std_logic_vector(15 downto 0)) return boolean is
       begin
-         return p(15 downto 4) = x"024" or p(15 downto 3) = "0000001101000";   -- 240-24F, 340-347
-      end function gus_port;
+         return p(15 downto 1) = "000000110011000";                         -- 330, 331
+      end function mpu_port;
       function dma_port (p : std_logic_vector(15 downto 0)) return boolean is
       begin
          return p(15 downto 4) = x"000" or p(15 downto 5) = "00000000110" or
                 (p(15 downto 4) = x"008" and p /= x"0080");
       end function dma_port;
-      function pic_gus_ok (p : std_logic_vector(15 downto 0);
+      function pic_snd_ok (p : std_logic_vector(15 downto 0);
                            v, imr, imr2 : std_logic_vector(7 downto 0)) return boolean is
       begin
          return (p = x"0020" and v /= x"20" and v(4 downto 3) /= "01" and
@@ -2038,7 +2111,7 @@ begin
                 (p = x"00A0" and v /= x"20" and v(4 downto 3) /= "01" and v /= x"64") or
                 (p = x"0021" and ((v xor imr) and x"F8") /= x"00") or
                 (p = x"00A1" and ((v xor imr2) and x"EF") /= x"00");
-      end function pic_gus_ok;
+      end function pic_snd_ok;
       function lowest (v : std_logic_vector(15 downto 0)) return natural is
       begin
          for i in 0 to 15 loop
@@ -2119,8 +2192,8 @@ begin
                  (wr_ok(main_dbg_io_wr(23 downto 8), main_iot_arm(26)) or
                   pic_ok(main_dbg_io_wr(23 downto 8), main_dbg_io_wr(7 downto 0), main_iot_imr))) or
                 (main_iot_arm(27) = '1' and main_iot_arm(26) = '0' and
-                 (gus_port(main_dbg_io_wr(23 downto 8)) or dma_port(main_dbg_io_wr(23 downto 8)) or
-                  pic_gus_ok(main_dbg_io_wr(23 downto 8), main_dbg_io_wr(7 downto 0),
+                 (mpu_port(main_dbg_io_wr(23 downto 8)) or dma_port(main_dbg_io_wr(23 downto 8)) or
+                  pic_snd_ok(main_dbg_io_wr(23 downto 8), main_dbg_io_wr(7 downto 0),
                              main_iot_imr, main_iot_imr2))) or
                (main_iot_arm(27) = '1' and main_iot_arm(26) = '1' and
                 vga_port(main_dbg_io_wr(23 downto 8)))) and
@@ -2132,7 +2205,7 @@ begin
             elsif main_dbg_io_rd_stb = '1' and
                   ((main_iot_arm(27) = '0' and rd_ok(main_dbg_io_rd(23 downto 8), main_iot_arm(26))) or
                    (main_iot_arm(27) = '1' and main_iot_arm(26) = '0' and
-                    (gus_port(main_dbg_io_rd(23 downto 8)) or
+                    (mpu_port(main_dbg_io_rd(23 downto 8)) or
                      main_dbg_io_rd(23 downto 8) = x"0008" or
                      main_dbg_io_rd(23 downto 8) = x"00D0")) or
                    (main_iot_arm(27) = '1' and main_iot_arm(26) = '1' and
@@ -2283,17 +2356,17 @@ begin
          dst_data_o => qnice_iot_stat
       ); -- i_cdc_iot_stat
 
-   i_cdc_dbg_gus : entity work.cdc_stable
+   i_cdc_dbg_mt32 : entity work.cdc_stable
       generic map (
          G_DATA_SIZE    => 16,
          G_REGISTER_SRC => true
       )
       port map (
-         src_clk_i  => main_clk,
-         src_data_i => main_dbg_gus,
+         src_clk_i  => mt32_clk,
+         src_data_i => mt32_dbg,
          dst_clk_i  => qnice_clk_i,
-         dst_data_o => qnice_dbg_gus
-      ); -- i_cdc_dbg_gus
+         dst_data_o => qnice_dbg_mt32
+      ); -- i_cdc_dbg_mt32
 
    i_cdc_dbg_w32 : entity work.cdc_stable
       generic map (
@@ -2454,14 +2527,48 @@ begin
    fb_pal_clk_o <= main_clk;
 
    ---------------------------------------------------------------------------------------------
-   -- z486's DDR3 port in HyperRAM. DDR3 byte 0x3F800000.. (the SVGA framebuffer, 4 MB) is
-   -- HyperRAM 0x400000..0x7FFFFF; everything else (the boot image at 0x300C0000, all z486 reads
+   -- z486's DDR3 port in HyperRAM. DDR3 byte 0x3F800000.. (the SVGA framebuffer) is HyperRAM
+   -- 0x400000..0x5FFFFF: 2 MB, the W32i's video memory (its banks, linear window and
+   -- accelerator wrap there anyway; the ET4000AX's bank bit 5 and anything else above fold onto
+   -- it, MT32 branch 2026-12-15); everything else (the boot image at 0x300C0000, all z486 reads
    -- there) folds into HyperRAM 0x300000..0x3FFFFF. The framework's ascal buffer has the 3 MB
-   -- below 0x300000: three frames of 1 MB, triple buffered.
+   -- below 0x300000: three frames of 1 MB, triple buffered. HyperRAM 0x600000..0x67FFFF is the
+   -- CM-32L's sound effects (the second half of its PCM ROM: m2m-rom.asm MT32_SFX writes it,
+   -- mt32_z486.sv reads it through mt32_hrarb), which the PC cannot reach.
    ---------------------------------------------------------------------------------------------
 
-   main_hr_addr <= "1"   & main_ddram_addr(18 downto 0) when main_ddram_addr(28 downto 19) = "0011111110" else
+   main_hr_addr <= "10"  & main_ddram_addr(17 downto 0) when main_ddram_addr(28 downto 19) = "0011111110" else
                    "011" & main_ddram_addr(16 downto 0);
+
+   -- the MT-32's single reads among the PC's traffic (the PC first; mt32_hrarb.vhd)
+   i_mt32_hrarb : entity work.mt32_hrarb
+      port map (
+         clk_i             => main_clk,
+         rst_i             => main_ddram_rst,
+         s_write_i         => main_ddram_we,
+         s_read_i          => main_ddram_rd,
+         s_address_i       => main_hr_addr,
+         s_writedata_i     => main_ddram_din,
+         s_byteenable_i    => main_ddram_be,
+         s_burstcount_i    => main_ddram_burstcnt,
+         s_readdata_o      => main_ddram_dout,
+         s_readdatavalid_o => main_ddram_dout_ready,
+         s_waitrequest_o   => main_ddram_busy,
+         mt_req_i          => main_mt32_hr_req,
+         mt_addr_i         => main_mt32_hr_addr,
+         mt_accept_o       => main_mt32_hr_acc,
+         mt_valid_o        => main_mt32_hr_val,
+         mt_data_o         => main_mt32_hr_data,
+         m_write_o         => main_arb_write,
+         m_read_o          => main_arb_read,
+         m_address_o       => main_arb_addr,
+         m_writedata_o     => main_arb_wdata,
+         m_byteenable_o    => main_arb_be,
+         m_burstcount_o    => main_arb_burst,
+         m_readdata_i      => main_arb_rdata,
+         m_readdatavalid_i => main_arb_rdv,
+         m_waitrequest_i   => main_arb_wait
+      ); -- i_mt32_hrarb
 
    -- HyperRAM's reset in main_clk: a core reset (the reset button) resets HyperRAM, its arbiter
    -- and the HyperRAM side of the bridge (clk_m2m's hr_rst), so the main side's request FIFO
@@ -2490,15 +2597,15 @@ begin
       port map (
          s_clk_i               => main_clk,
          s_rst_i               => main_ddram_rst,
-         s_avm_waitrequest_o   => main_ddram_busy,
-         s_avm_write_i         => main_ddram_we,
-         s_avm_read_i          => main_ddram_rd,
-         s_avm_address_i       => main_hr_addr,
-         s_avm_writedata_i     => main_ddram_din,
-         s_avm_byteenable_i    => main_ddram_be,
-         s_avm_burstcount_i    => main_ddram_burstcnt,
-         s_avm_readdata_o      => main_ddram_dout,
-         s_avm_readdatavalid_o => main_ddram_dout_ready,
+         s_avm_waitrequest_o   => main_arb_wait,
+         s_avm_write_i         => main_arb_write,
+         s_avm_read_i          => main_arb_read,
+         s_avm_address_i       => main_arb_addr,
+         s_avm_writedata_i     => main_arb_wdata,
+         s_avm_byteenable_i    => main_arb_be,
+         s_avm_burstcount_i    => main_arb_burst,
+         s_avm_readdata_o      => main_arb_rdata,
+         s_avm_readdatavalid_o => main_arb_rdv,
          m_clk_i               => hr_clk_i,
          m_rst_i               => hr_rst_i,
          m_avm_waitrequest_i   => hr_wide_waitrequest,
@@ -2663,10 +2770,11 @@ begin
    qnice_ascal_polyphase_o    <= '0';
    -- the CRT emulation after the scaler (crt_post.vhd), none in native mode (no scaling, the
    -- PC's own pixels): the CRT menu's modes,
-   --    VGA monitor  medium scanlines on the PC's 400 lines, soft beam, the 1084's mask, glow
+   --    VGA monitor  medium scanlines on the PC's 400 lines, soft beam, the 1084's mask
    --    TV           200 scanlines (a pair of the VGA's lines each, the strong profile) when the
    --                 VGA repeats each row (320x200, 320x240), else one strong scanline a line
-   --                 (text, 640x480: no detail lost); soft beam, the 1084's mask, glow
+   --                 (text, 640x480: no detail lost); soft beam, the 1084's mask
+   -- (the glow, bit 2, is tied off at crt_post in digital_pipeline.vhd for the MT-32's room)
    --    Trinitron    a crisp late-90s monitor: light scanlines, the aperture grille
    -- all three with CRT colours
    qnice_crt_on               <= (qnice_osm_control_i(C_MENU_CRT_VGA) or
@@ -2703,7 +2811,7 @@ begin
    --    0x0004      read: the I/O trace's entries written (p_main_iot); write: start it again
    --                (empty, running; bit 0 = stop at the Sound Blaster's first 1 ms DMA wait,
    --                bit 1 = stop when full, bit 2 = quiet: no DMA flip-flop clears or status
-   --                reads, a polling driver's; bit 3 = the timer too; bit 4 = the GUS mode;
+   --                reads, a polling driver's; bit 3 = the timer too; bit 4 = the MPU mode;
    --                bits 3 and 4 = the VGA mode: only the VGA's and the W32's ports)
    --    0x0005      read: bit 1 = it is running, bit 0 = it has wrapped (1024 or more);
    --                write: stop it
@@ -2720,7 +2828,18 @@ begin
    --                bit 2 = its x and y swapped (main_m1351_x)
    --    0x000E      bit 0 = the Sound Blaster DSP's output stage (z486_mega65.sv's sb_soft:
    --                its output glides to 0 when it stops or holds it at 0; default on)
-   --    0x000F      read: the Gravis Ultrasound's IRQ and DMA state (gus.sv's dbg, live)
+   --    0x000F      read: the MT-32's state (mt32_z486.sv's status, live): bit 15 its CPU
+   --                runs, 14 it drew its sign-on, 13 turbo boot, 12 halt, 11 unimplemented
+   --                opcode, 10 watchdog reset, 9 a MIDI byte lost, 8 it has made a sound,
+   --                7..0 MIDI bytes received (mod 256)
+   --    0x0056      bit 0 = the MT-32's ROMs are in (m2m-rom.asm: C_DEV_PC_MT32, then this);
+   --                bit 1 = they are the CM-32L's (the module); while bit 0 is 0 the machine is
+   --                held (z486_mega65.sv mt32_hold), so the firmware writes the module first
+   --                with bit 0 = 0, then sets bit 0; bit 2 = the CM-32L's sound effects are in
+   --                HyperRAM 0x600000 (m2m-rom.asm MT32_SFX; else they answer silence);
+   --                cleared with QNICE
+   --    0x0057      read: the MT-32's engine frames repeated (a tick late), mod 65536
+   --    0x0058      read: its engine ticks dropped, mod 65536 (mt32_la32's counters, quasi-static)
    --    0x0010..17  read: the debug snapshot (p_main_dbg): status (bits 2..0 boot stage, 3 BIOS
    --                copied, 4/5 VGA BIOS signature checked/bad, 6 first instruction, 7 CPU PE,
    --                8 SDRAM busy, 9 PC in reset), POST count:code, CS, EIP low, EIP high,
@@ -2806,6 +2925,10 @@ begin
                qnice_min_din <= "00000" & qnice_dev_data_i(2 downto 0) & x"0000";
             elsif qnice_dev_addr_i = x"0000053" then
                qnice_hr_gap <= qnice_dev_data_i(7 downto 0);
+            elsif qnice_dev_addr_i = x"0000056" then
+               qnice_mt32_ok <= qnice_dev_data_i(0);
+               qnice_mt32_cm <= qnice_dev_data_i(1);
+               qnice_mt32_sfx <= qnice_dev_data_i(2);
             end if;
          end if;
          -- one push per write to 0x0050, however long the write holds (high one full clock,
@@ -2829,6 +2952,9 @@ begin
          end if;
          if qnice_rst_i = '1' then
             qnice_pc_roms_ok    <= "00";
+            qnice_mt32_ok       <= '0';
+            qnice_mt32_cm       <= '0';
+            qnice_mt32_sfx      <= '0';
             qnice_l2_on         <= "11";
             qnice_hr_gap        <= x"1D";
          end if;
@@ -2879,7 +3005,7 @@ begin
       put(v_blk0 and v_low = 12, x"000" & "000" & not qnice_iot_arm(20));
       put(v_blk0 and v_low = 13, x"000" & "0" & qnice_iot_arm(23 downto 21));
       put(v_blk0 and v_low = 14, x"000" & "000" & not qnice_iot_arm(24));
-      put(v_blk0 and v_low = 15, qnice_dbg_gus);
+      put(v_blk0 and v_low = 15, qnice_dbg_mt32);
       for k in 0 to 7 loop
          put(v_blk0 and v_low = 16 + k, qnice_dbg_snap(16 * k + 15 downto 16 * k));
          put(v_blk0 and v_low = 24 + k, qnice_dbg_snap(16 * k + 143 downto 16 * k + 128));
@@ -2895,6 +3021,9 @@ begin
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000050", x"00" & "000" & qnice_kin_count);
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000051", x"00" & "000" & qnice_min_count);
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000053", x"00" & qnice_hr_gap);
+      put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000056", x"000" & "0" & qnice_mt32_sfx & qnice_mt32_cm & qnice_mt32_ok);
+      put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000057", qnice_mt32_diag(15 downto 0));
+      put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000058", qnice_mt32_diag(31 downto 16));
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000054", qnice_dbg_w32(15 downto 0));
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000055", qnice_dbg_w32(31 downto 16));
       put(v_ctl and qnice_dev_addr_i(27 downto 12) = x"0001", "0000" & qnice_dbg_log_q);
@@ -2911,7 +3040,11 @@ begin
       end if;
       qnice_dev_data_o <= v_d;
    end process p_qnice_dev_data;
-   qnice_dev_wait_o <= qnice_disk_wait when qnice_disk_sel = '1' else '0';
+   qnice_dev_wait_o <= qnice_disk_wait when qnice_disk_sel = '1' else
+                       -- an MT-32 ROM word waits until it is in the FIFO (it drains far faster
+                       -- than QNICE reads the file: never in practice)
+                       qnice_dev_ce_i and qnice_dev_we_i and not qnice_mt32_done
+                          when qnice_mt32_sel = '1' else '0';
 
    i_xadc_mon : entity work.xadc_mon
       port map (
@@ -2986,5 +3119,96 @@ begin
          dst_clk_i  => main_clk,
          dst_data_o => main_pc_roms_ok
       ); -- i_cdc_pc_roms_ok
+
+   ---------------------------------------------------------------------------------------------
+   -- The MT-32's ROMs (C_DEV_PC_MT32, globals.vhd): QNICE writes the files' 16-bit words, {byte
+   -- 2i+1, byte 2i}, through 4K-word windows: windows 0x000-0x07F the PCM ROM (word i at device
+   -- address i: 512 KB for an MT-32, 1 MB for a CM-32L), windows 0x080-0x087 the control ROM
+   -- (word i at 0x80000 + i, 64 KB). Each write is one FIFO entry {crom, address, data} into
+   -- main_clk, where z486_mega65.sv's loader writes both into the machine's block RAM (the PCM
+   -- ROM at once, the control ROM through a handshake into the MT-32's clock). A write waits
+   -- (qnice_dev_wait_o) until its entry is in the FIFO.
+   ---------------------------------------------------------------------------------------------
+
+   qnice_mt32_sel <= '1' when qnice_dev_id_i = C_DEV_PC_MT32 and
+                              qnice_dev_addr_i(27 downto 20) = x"00" else '0';
+
+   p_qnice_mt32 : process (qnice_clk_i)
+   begin
+      if falling_edge(qnice_clk_i) then
+         qnice_mt32_push <= '0';
+         if qnice_dev_ce_i = '1' and qnice_dev_we_i = '1' and qnice_mt32_sel = '1' then
+            if qnice_mt32_done = '0' and qnice_mt32_push = '0' and qnice_mt32_full = '0' then
+               -- high one full clock, so the FIFO's rising edge takes it once
+               qnice_mt32_din  <= qnice_dev_addr_i(19 downto 0) & qnice_dev_data_i;
+               qnice_mt32_push <= '1';
+            end if;
+            if qnice_mt32_push = '1' then
+               qnice_mt32_done <= '1';
+            end if;
+         else
+            qnice_mt32_done <= '0';
+         end if;
+         if qnice_rst_i = '1' then
+            qnice_mt32_push <= '0';
+            qnice_mt32_done <= '0';
+         end if;
+      end if;
+   end process p_qnice_mt32;
+
+   i_mt32_fifo : xpm_fifo_async
+      generic map (
+         FIFO_MEMORY_TYPE    => "distributed",
+         FIFO_WRITE_DEPTH    => 16,
+         WRITE_DATA_WIDTH    => 36,
+         READ_DATA_WIDTH     => 36,
+         READ_MODE           => "fwft",
+         FIFO_READ_LATENCY   => 0,
+         CDC_SYNC_STAGES     => 2,
+         USE_ADV_FEATURES    => "0000"
+      )
+      port map (
+         rst           => qnice_rst_i,
+         wr_clk        => qnice_clk_i,
+         wr_en         => qnice_mt32_push,
+         din           => qnice_mt32_din,
+         full          => qnice_mt32_full,
+         rd_clk        => main_clk,
+         rd_en         => main_mt32_take,
+         dout          => main_mt32_dout,
+         empty         => main_mt32_empty,
+         sleep         => '0',
+         injectsbiterr => '0',
+         injectdbiterr => '0'
+      ); -- i_mt32_fifo
+
+   main_mt32_take <= not main_mt32_empty and main_mt32_ready;
+
+   -- Levels that change once per boot or module switch (the firmware writes the module before it
+   -- sets bit 0, so the two arrive in that order)
+   i_cdc_mt32_ok : entity work.cdc_stable
+      generic map (
+         G_DATA_SIZE    => 3
+      )
+      port map (
+         src_data_i(0) => qnice_mt32_ok,
+         src_data_i(1) => qnice_mt32_cm,
+         src_data_i(2) => qnice_mt32_sfx,
+         dst_clk_i     => main_clk,
+         dst_data_o(0) => main_mt32_ok,
+         dst_data_o(1) => main_mt32_cm,
+         dst_data_o(2) => main_mt32_sfx
+      ); -- i_cdc_mt32_ok
+
+   -- the MT-32's engine counters (pc_audio_clk), quasi-static: a word may tear while it counts
+   i_cdc_mt32_diag : entity work.cdc_stable
+      generic map (
+         G_DATA_SIZE    => 32
+      )
+      port map (
+         src_data_i => mt32_diag,
+         dst_clk_i  => qnice_clk_i,
+         dst_data_o => qnice_mt32_diag
+      ); -- i_cdc_mt32_diag
 
 end architecture synthesis;

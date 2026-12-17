@@ -23,7 +23,7 @@ constant SHADOW_REGFILE_SIZE  : natural   := 32;
 -- size of the block RAM in 16bit words:
 --   standard QNICE (development mode): 32768
 --   embedded mode (m2m-rom.rom):       12288
-constant BLOCK_RAM_SIZE       : natural   := 32768;
+constant BLOCK_RAM_SIZE       : natural   := 24576;   -- z486: 0xA000-0xFFFF (qnice.vhd's ram_addr)
 --constant BLOCK_RAM_SIZE       : natural   := 12288;
 
 -- UART is in 8-N-1 mode

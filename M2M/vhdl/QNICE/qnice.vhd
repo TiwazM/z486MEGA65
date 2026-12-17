@@ -201,6 +201,7 @@ signal code_bank_en              : std_logic;                        -- $FFE6 (M
 signal code_bank_we              : std_logic;
 signal code_bank_data_out        : std_logic_vector(15 downto 0);
 signal reg_code_bank             : std_logic_vector(2 downto 0);
+signal ram_addr                  : std_logic_vector(14 downto 0);   -- z486: 0xA000 = word 0
 signal ram_ce                    : std_logic;
 signal ramrom_we                 : std_logic;
 signal ramrom_data_out           : std_logic_vector(15 downto 0);
@@ -345,7 +346,9 @@ begin
          (
             CLK                  => clk50_i,
             ce                   => codewin_en,
-            address              => reg_code_bank & cpu_addr(11 downto 0),
+            -- z486: 4 banks (CORE/m2m-rom/make_banks.py CODE_BANKS; the ROM is as big as its
+            -- image): the register's bit 2 is ignored, banks 4-7 show 0-3
+            address              => '0' & reg_code_bank(1 downto 0) & cpu_addr(11 downto 0),
             data                 => codewin_data_out
          );
    else generate
@@ -353,12 +356,15 @@ begin
    end generate g_codebanks;
 
    -- RAM: up to 64kB consisting of up to 32.000 16 bit words
+   -- z486: the RAM is 0xA000-0xFFFF only (0x8000 the device window, 0x9000 the code window),
+   -- 24K words (qnice_globals.vhd BLOCK_RAM_SIZE): 0xA000 is word 0. A2..A0 of the 8K blocks
+   -- 5, 6, 7 become 0, 1, 2 (no adder on the address); 12 tiles of block RAM instead of 16
    ram : entity work.BRAM
       port map
       (
          clk                  => clk50_i,
          ce                   => ram_ce,
-         address              => cpu_addr(14 downto 0),
+         address              => ram_addr,
          we                   => cpu_data_dir,
          data_i               => cpu_data_out,
          data_o               => ram_data_out,
@@ -569,6 +575,9 @@ begin
    -- stays unused: the firmware's RAM starts at 0xA000 either way)
    codewin_en                 <= '1' when cpu_addr(15 downto 12) = x"9" and G_CODE_BANKS /= "" else '0';
    ram_ce                     <= ram_en and not ramrom_en and not codewin_en;
+   ram_addr                   <= "00" & cpu_addr(12 downto 0) when cpu_addr(14 downto 13) = "01" else
+                                 "01" & cpu_addr(12 downto 0) when cpu_addr(14 downto 13) = "10" else
+                                 "10" & cpu_addr(12 downto 0);
 
    code_bank_en               <= '1' when cpu_addr = x"FFE6" else '0';
    code_bank_we               <= code_bank_en and cpu_data_dir and cpu_data_valid;

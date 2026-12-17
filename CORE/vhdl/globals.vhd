@@ -116,6 +116,11 @@ constant C_DEV_PC_DISK_CD     : std_logic_vector(15 downto 0) := x"0104";
 -- pc_cdrom on the PC's clock.
 constant C_DEV_PC_CDTOC       : std_logic_vector(15 downto 0) := x"0105";
 
+-- The Roland MT-32's ROMs (mega65.vhd has the map), written by m2m-rom.asm (MT32_LOAD): the PCM
+-- ROM's words in windows 0x000-0x07F (into its block RAM: mt32_z486.sv), the control ROM's in
+-- windows 0x080-0x087 (into the machine's block RAM, mt32_z486.sv); write only.
+constant C_DEV_PC_MT32        : std_logic_vector(15 downto 0) := x"0106";
+
 ----------------------------------------------------------------------------------------------------------
 -- Virtual Drive Management System: not used
 ----------------------------------------------------------------------------------------------------------

@@ -12,6 +12,13 @@
 --    video_clk = main_clk: system.sv's VGA runs on clk_sys with a pixel clock enable
 --    sdram_clk = 100 MHz * 33 / 5 / 10     = 66.000 MHz   CLKOUT2   main_clk at 292.5 degrees plus
 --                                                                   sdram_ps_target_i fine steps
+--    mt32_clk  = 100 MHz * 33 / 5 / 14     = 47.143 MHz   CLKOUT3   the MT-32's CPU and board
+--                                                                   (mt32_z486.sv: its state-time
+--                                                                   pacer turns it into exactly
+--                                                                   4.000 M state times a second,
+--                                                                   14/165; Rollin' Llama runs it
+--                                                                   at 49.152 MHz); its LA32 and
+--                                                                   reverb run on audio_clk
 --
 -- The SDRAM clock's phase was measured on an R6 at 64 MHz: sdram.v reads its data three clocks
 -- after each READ command, and the PC booted with CLKOUT2 between 180 degrees + 130 and + 570
@@ -56,6 +63,7 @@ entity clk is
       video_rst_o     : out std_logic;   -- video reset, synchronized
       audio_clk_o     : out std_logic;   -- 24.556 MHz
       sdram_clk_o     : out std_logic;   -- 66 MHz, the SDRAM's (z486_mega65.sv forwards it)
+      mt32_clk_o      : out std_logic;   -- 47.143 MHz, the MT-32's CPU (mt32_z486.sv)
 
       sdram_ps_target_i : in  std_logic_vector(15 downto 0);  -- any clock: cdc_stable here
       sdram_ps_pos_o    : out std_logic_vector(15 downto 0)   -- sys_clk_i
@@ -71,6 +79,7 @@ signal main_clk_mmcm      : std_logic;
 signal main_clk           : std_logic;
 signal main_locked        : std_logic;
 signal sdram_clk_mmcm     : std_logic;
+signal mt32_clk_mmcm      : std_logic;
 
 signal ps_target          : std_logic_vector(15 downto 0);
 signal ps_pos             : signed(15 downto 0) := (others => '0');
@@ -104,13 +113,18 @@ begin
          CLKOUT2_DIVIDE       => 10,         -- 66 MHz (SDRAM), 292.5 degrees + dynamic shift
          CLKOUT2_PHASE        => 292.500,
          CLKOUT2_DUTY_CYCLE   => 0.500,
-         CLKOUT2_USE_FINE_PS  => TRUE
+         CLKOUT2_USE_FINE_PS  => TRUE,
+         CLKOUT3_DIVIDE       => 14,         -- 47.143 MHz (the MT-32's CPU)
+         CLKOUT3_PHASE        => 0.000,
+         CLKOUT3_DUTY_CYCLE   => 0.500,
+         CLKOUT3_USE_FINE_PS  => FALSE
       )
       port map (
          CLKFBOUT            => clkfb_mmcm,
          CLKOUT0             => audio_clk_mmcm,
          CLKOUT1             => main_clk_mmcm,
          CLKOUT2             => sdram_clk_mmcm,
+         CLKOUT3             => mt32_clk_mmcm,
          CLKFBIN             => clkfb,
          CLKIN1              => sys_clk_i,
          CLKIN2              => '0',
@@ -155,6 +169,12 @@ begin
       port map (
          I => sdram_clk_mmcm,
          O => sdram_clk_o
+      );
+
+   mt32_clk_bufg : BUFG
+      port map (
+         I => mt32_clk_mmcm,
+         O => mt32_clk_o
       );
 
    main_clk_o  <= main_clk;
