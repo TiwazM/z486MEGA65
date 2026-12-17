@@ -287,47 +287,57 @@ constant OPTM_S_SAVING     : string := "<Saving>";
 --                                back at centre at once
 --    80    ----
 --    81    Back to main menu
---    82  Sound: %s               submenu: the sound cards in the PC (options.asm cuts the
---                                line at OPTM_DX - 2 = 22 characters: the names stay short)
---    83    Sound cards           headline
+--    82  Mouse: %s               submenu: the mouse on port 1 (pc_mouse.vhd's speed_i)
+--    83    Mouse speed           headline: the port's motion times this, for the PC's mouse
+--                                port (the motion from outside, C_DEV_PC_CTL 0x0051, is not)
 --    84    ----
---    85    SB16                  C_MENU_SND_SB: the Sound Blaster 16 alone (nothing at 240h)
---    86    GUS                   C_MENU_SND_GUS: the Gravis Ultrasound alone: nothing answers
+--    85    1x                    (default) count for count
+--    86    1.5x                  C_MENU_MOUSE_15: every other count twice
+--    87    2x                    C_MENU_MOUSE_2
+--    88    3x                    C_MENU_MOUSE_3
+--    89    ----
+--    90    Back to main menu
+--    91  Sound: %s               submenu: the sound cards in the PC (options.asm cuts the
+--                                line at OPTM_DX - 2 = 22 characters: the names stay short)
+--    92    Sound cards           headline
+--    93    ----
+--    94    SB16                  C_MENU_SND_SB: the Sound Blaster 16 alone (nothing at 240h)
+--    95    GUS                   C_MENU_SND_GUS: the Gravis Ultrasound alone: nothing answers
 --                                at 220-22F (z486_sources.py sb_enable); AdLib's OPL3 at 388
 --                                and the CD audio stay, through the SB16 mixer's last levels
---    87    SB16 + GUS            (default) both: the GUS at 240h (gus.sv; DMA 3, its IRQ where
+--    96    SB16 + GUS            (default) both: the GUS at 240h (gus.sv; DMA 3, its IRQ where
 --                                its latch says, 11 at power-up), the SB16 at 220h
---    88    ----
---    89    GUS volume            headline: the Gravis Ultrasound's level in the output
+--    97    ----
+--    98    GUS volume            headline: the Gravis Ultrasound's level in the output
 --                                (z486_mega65.sv gus_vol; it is added after the SB16 mixer,
 --                                which leaves it alone, so its full scale is the output's)
---    90    ----
---    91    Full                  C_MENU_GUSV_FULL: as a card's own line out (0 dB)
---    92    -6 dB                 (default)
---    93    -12 dB                C_MENU_GUSV_12
---    94    ----
---    95    Back to main menu
---    96  Network card            C_MENU_NET (default off): the NE2000 at 300h, IRQ 10
+--    99    ----
+--    100   Full                  C_MENU_GUSV_FULL: as a card's own line out (0 dB)
+--    101   -6 dB                 (default)
+--    102   -12 dB                C_MENU_GUSV_12
+--    103   ----
+--    104   Back to main menu
+--    105 Network card            C_MENU_NET (default off): the NE2000 at 300h, IRQ 10
 --                                (ne2000_z486.sv) on the Ethernet port (eth_port.vhd); off:
 --                                nothing at 300h, the PHY in reset
---    97  ET4000/W32i             C_MENU_W32 (default on): the VGA is a Tseng ET4000/W32i
+--    106 ET4000/W32i             C_MENU_W32 (default on): the VGA is a Tseng ET4000/W32i
 --                                (CORE/sv/w32, z486_sources.py) with /z486/w32i.rom as its
 --                                BIOS (m2m-rom.asm, at the core's start); off, or on without
 --                                that file: the ET4000AX with /z486/boot1.rom. On by default
 --                                since 2026-12-12: a settings file from an older menu resets
 --                                to the defaults, and the W32i came up off on every card the
 --                                core had not seen yet
---    98  ----
---    99  Help
---    100 Reset the PC            C_MENU_RESET
---    101 ----
---    102 Close Menu
+--    107 ----
+--    108 Help
+--    109 Reset the PC            C_MENU_RESET (no line between it and "Close Menu": the main
+--                                menu has its 23 lines, see OPTM_DY)
+--    110 Close Menu
 --
 -- The settings file keeps one byte per line: change CFG_SIG_VAL in m2m-rom.asm with every
 -- layout change (and MENU_HEAP_SIZE there when the menu grows).
-constant OPTM_SIZE         : natural := 103;
+constant OPTM_SIZE         : natural := 111;
 constant OPTM_DX           : natural := 24;
-constant OPTM_DY           : natural := 23;   -- the main menu's lines (0-4, 13-16, 24-25, 37, 45, 54, 61, 82, 96-102):
+constant OPTM_DY           : natural := 23;   -- the main menu's lines (0-4, 13-16, 24-25, 37, 45, 54, 61, 82, 91, 105-110):
                                               -- at most 23: the window (+2) must fit the OSM's 25 rows
                                               -- (VGA_DY / FONT_DY; 25 lines wrapped its bottom to the top)
 
@@ -414,6 +424,15 @@ constant OPTM_ITEMS        : string :=
    " Snap to centre\n"        &
    "\n"                       &
    " Back to main menu\n"     &
+   " Mouse: %s\n"             &
+   " Mouse speed\n"           &
+   "\n"                       &
+   " 1x\n"                    &
+   " 1.5x\n"                  &
+   " 2x\n"                    &
+   " 3x\n"                    &
+   "\n"                       &
+   " Back to main menu\n"     &
    " Sound: %s\n"             &
    " Sound cards\n"           &
    "\n"                       &
@@ -433,7 +452,6 @@ constant OPTM_ITEMS        : string :=
    "\n"                       &
    " Help\n"                  &
    " Reset the PC\n"          &
-   "\n"                       &
    " Close Menu\n";
 
 -- Menu groups (single-line: make_rom.sh scrapes them into osm_const.asm as PC_OPTM_G_*)
@@ -457,6 +475,7 @@ constant OPTM_G_NET        : integer := 20;
 constant OPTM_G_JOYA       : integer := 21;
 constant OPTM_G_JOYS       : integer := 22;
 constant OPTM_G_W32        : integer := 23;
+constant OPTM_G_MOUSE      : integer := 24;
 
 type OPTM_GTYPE is array (0 to OPTM_SIZE - 1) of integer range 0 to 2**OPTM_GTC- 1;
 
@@ -542,27 +561,35 @@ constant OPTM_GROUPS       : OPTM_GTYPE := ( OPTM_G_TEXT + OPTM_G_HEADLINE,     
                                              OPTM_G_JOYS + OPTM_G_SINGLESEL,           -- 79 Snap to centre
                                              OPTM_G_LINE,                              -- 80
                                              OPTM_G_CLOSE + OPTM_G_SUBMENU,            -- 81 Back
-                                             OPTM_G_SUBMENU,                           -- 82 Sound: %s
-                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 83 Sound cards
+                                             OPTM_G_SUBMENU,                           -- 82 Mouse: %s
+                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 83 Mouse speed
                                              OPTM_G_LINE,                              -- 84
-                                             OPTM_G_SNDCARD,                           -- 85 SB16
-                                             OPTM_G_SNDCARD,                           -- 86 GUS
-                                             OPTM_G_SNDCARD + OPTM_G_STDSEL,           -- 87 SB16 + GUS
-                                             OPTM_G_LINE,                              -- 88
-                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 89 GUS volume
-                                             OPTM_G_LINE,                              -- 90
-                                             OPTM_G_GUSVOL,                            -- 91 Full
-                                             OPTM_G_GUSVOL + OPTM_G_STDSEL,            -- 92 -6 dB
-                                             OPTM_G_GUSVOL,                            -- 93 -12 dB
-                                             OPTM_G_LINE,                              -- 94
-                                             OPTM_G_CLOSE + OPTM_G_SUBMENU,            -- 95 Back
-                                             OPTM_G_NET + OPTM_G_SINGLESEL,            -- 96 Network card
-                                             OPTM_G_W32 + OPTM_G_SINGLESEL + OPTM_G_STDSEL, -- 97 ET4000/W32i
-                                             OPTM_G_LINE,                              -- 98
-                                             OPTM_G_HELP,                              -- 99 Help
-                                             OPTM_G_RESET + OPTM_G_SINGLESEL,          -- 100 Reset the PC
-                                             OPTM_G_LINE,                              -- 101
-                                             OPTM_G_CLOSE                              -- 102 Close Menu
+                                             OPTM_G_MOUSE + OPTM_G_STDSEL,             -- 85 1x
+                                             OPTM_G_MOUSE,                             -- 86 1.5x
+                                             OPTM_G_MOUSE,                             -- 87 2x
+                                             OPTM_G_MOUSE,                             -- 88 3x
+                                             OPTM_G_LINE,                              -- 89
+                                             OPTM_G_CLOSE + OPTM_G_SUBMENU,            -- 90 Back
+                                             OPTM_G_SUBMENU,                           -- 91 Sound: %s
+                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 92 Sound cards
+                                             OPTM_G_LINE,                              -- 93
+                                             OPTM_G_SNDCARD,                           -- 94 SB16
+                                             OPTM_G_SNDCARD,                           -- 95 GUS
+                                             OPTM_G_SNDCARD + OPTM_G_STDSEL,           -- 96 SB16 + GUS
+                                             OPTM_G_LINE,                              -- 97
+                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 98 GUS volume
+                                             OPTM_G_LINE,                              -- 99
+                                             OPTM_G_GUSVOL,                            -- 100 Full
+                                             OPTM_G_GUSVOL + OPTM_G_STDSEL,            -- 101 -6 dB
+                                             OPTM_G_GUSVOL,                            -- 102 -12 dB
+                                             OPTM_G_LINE,                              -- 103
+                                             OPTM_G_CLOSE + OPTM_G_SUBMENU,            -- 104 Back
+                                             OPTM_G_NET + OPTM_G_SINGLESEL,            -- 105 Network card
+                                             OPTM_G_W32 + OPTM_G_SINGLESEL + OPTM_G_STDSEL, -- 106 ET4000/W32i
+                                             OPTM_G_LINE,                              -- 107
+                                             OPTM_G_HELP,                              -- 108 Help
+                                             OPTM_G_RESET + OPTM_G_SINGLESEL,          -- 109 Reset the PC
+                                             OPTM_G_CLOSE                              -- 110 Close Menu
                                            );
 
 -- Greyed out (M2M-UPSTREAM menu-rows, as Megamiga's config.vhd): an item of group "grp" whose

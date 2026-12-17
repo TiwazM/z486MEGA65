@@ -390,13 +390,16 @@ constant C_MENU_JOY_COUNT     : natural := 71;  -- the game port counts reads (7
 constant C_MENU_JOY_RAMP      : natural := 76;  -- the axes from the ramp, 0.35 s (75: Digital, the default)
 constant C_MENU_JOY_RAMP_SLOW : natural := 77;  -- the axes from the ramp, 0.7 s
 constant C_MENU_JOY_SNAP      : natural := 79;  -- with a ramp: back to centre at once (default off)
-constant C_MENU_SND_SB        : natural := 85;  -- Sound: the SB16 alone (no Gravis Ultrasound)
-constant C_MENU_SND_GUS       : natural := 86;  -- Sound: the GUS alone (87: both, the default)
-constant C_MENU_GUSV_FULL     : natural := 91;  -- GUS volume: full (92: -6 dB, the default)
-constant C_MENU_GUSV_12       : natural := 93;  -- GUS volume: -12 dB
-constant C_MENU_NET           : natural := 96;  -- the NE2000 and the Ethernet port (default off)
-constant C_MENU_W32           : natural := 97;  -- the VGA is an ET4000/W32i (default on; CORE/sv/w32)
-constant C_MENU_RESET         : natural := 100; -- momentary: m2m-rom.asm resets through the CSR
+constant C_MENU_MOUSE_15      : natural := 86;  -- Mouse speed: 1.5 times (85: 1, the default)
+constant C_MENU_MOUSE_2       : natural := 87;  -- Mouse speed: 2 times
+constant C_MENU_MOUSE_3       : natural := 88;  -- Mouse speed: 3 times
+constant C_MENU_SND_SB        : natural := 94;  -- Sound: the SB16 alone (no Gravis Ultrasound)
+constant C_MENU_SND_GUS       : natural := 95;  -- Sound: the GUS alone (96: both, the default)
+constant C_MENU_GUSV_FULL     : natural := 100; -- GUS volume: full (101: -6 dB, the default)
+constant C_MENU_GUSV_12       : natural := 102; -- GUS volume: -12 dB
+constant C_MENU_NET           : natural := 105; -- the NE2000 and the Ethernet port (default off)
+constant C_MENU_W32           : natural := 106; -- the VGA is an ET4000/W32i (default on; CORE/sv/w32)
+constant C_MENU_RESET         : natural := 109; -- momentary: m2m-rom.asm resets through the CSR
 
 -- The internal floppy drive as a PC drive writes (fdd_phys.vhd); false: a read-only build
 constant C_FDD_WRITE          : boolean := true;
@@ -651,6 +654,7 @@ signal qnice_min_count        : std_logic_vector(4 downto 0);
 signal main_min_empty         : std_logic;
 signal main_min_dout          : std_logic_vector(23 downto 0);
 signal main_min_take          : std_logic;
+signal main_mouse_speed      : std_logic_vector(1 downto 0);            -- the menu's "Mouse speed"
 signal main_mouse_ext_stb     : std_logic := '0';
 signal main_mouse_ext_dx      : std_logic_vector(7 downto 0) := x"00";
 signal main_mouse_ext_dy      : std_logic_vector(7 downto 0) := x"00";
@@ -1725,6 +1729,12 @@ begin
 
    -- A mouse on joystick port 1 as the PC's PS/2 mouse, always there (the BIOS waits for good
    -- for a mouse that does not answer). Not reset with the PC either.
+   -- the menu's "Mouse speed": the port's motion times 1, 1.5, 2 or 3
+   main_mouse_speed <= "11" when main_osm_control_i(C_MENU_MOUSE_3)  = '1' else
+                       "10" when main_osm_control_i(C_MENU_MOUSE_2)  = '1' else
+                       "01" when main_osm_control_i(C_MENU_MOUSE_15) = '1' else
+                       "00";
+
    i_pc_mouse : entity work.pc_mouse
       generic map (
          G_CLK_HZ        => CORE_CLK_SPEED
@@ -1740,6 +1750,7 @@ begin
          pot_x_i         => main_m1351_x,
          pot_y_i         => main_m1351_y,
          flip_i          => main_iot_arm(22 downto 21),
+         speed_i         => main_mouse_speed,
          c1351_o         => main_c1351,
          pin9_i          => main_pot1_x_i,             -- an Amiga mouse's right button
          pin5_i          => main_pot1_y_i,             -- and middle (a mouSTer's activepotlines)
