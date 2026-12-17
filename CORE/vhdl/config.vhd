@@ -307,41 +307,52 @@ constant OPTM_S_SAVING     : string := "<Saving>";
 --    91    MT-32 (v1.07)         (default) the first-generation MT-32: /z486/MT32_CONTROL.ROM
 --    92    CM-32L / LAPC-I       C_MENU_MT32M_CM: the second generation (its sound effects, for
 --                                Sierra's 1990s games): /z486/CM32L_CONTROL.ROM; the PCM ROM's first
---                                512 KB are the MT-32's (MT32_PCM.ROM), its sound effects in the
---                                second half are not loaded yet (silent)
+--                                512 KB are the MT-32's (MT32_PCM.ROM), its sound effects (the
+--                                second half, CM32L_PCM.ROM) in HyperRAM 0x600000
 --    93    ----
---    94    MT-32 volume          headline: the MT-32's level in the output (z486_mega65.sv
+--    94    MT-32 output          headline: what the LA32's sum becomes on its way to the DAC
+--                                (mt32-hdl la32_chip.sv ST_FIN, z486_sources.py MT32_OUT_PATCHES)
+--    95    ----
+--    96    Clean                 (default) the sum as it is, doubled in mt32_la32's wide mix after
+--                                the volume (the reverb's 16-bit input clipped), as Munt's default
+--                                (DOSBox, ScummVM): a loud song clips at "Full" at most
+--    97    Authentic             C_MENU_MT32O_AUTH: the real boards' DAC bit order (the sum doubled,
+--                                its bit 14 dropped on the MT-32, moved to bit 0 on the CM-32L): a
+--                                peak beyond half the LA32's range wraps and clicks, as on the real
+--                                modules, at any volume
+--    98    ----
+--    99    MT-32 volume          headline: the MT-32's level in the output (z486_mega65.sv
 --                                mt32_vol; it is added after the SB16 mixer, which leaves it
 --                                alone, so its full scale is the output's), applied in the module
 --                                before its mix is clipped: -6 and -12 dB are headroom for loud
 --                                songs (mt32_la32 pre_shift)
---    95    ----
---    96    Full                  C_MENU_MT32V_FULL: as the box's own line out (0 dB)
---    97    -6 dB                 (default)
---    98    -12 dB                C_MENU_MT32V_12
---    99    ----
---    100   Back to main menu
---    101 Network card            C_MENU_NET (default off): the NE2000 at 300h, IRQ 10
+--    100   ----
+--    101   Full                  C_MENU_MT32V_FULL: as the box's own line out (0 dB)
+--    102   -6 dB                 (default)
+--    103   -12 dB                C_MENU_MT32V_12
+--    104   ----
+--    105   Back to main menu
+--    106 Network card            C_MENU_NET (default off): the NE2000 at 300h, IRQ 10
 --                                (ne2000_z486.sv) on the Ethernet port (eth_port.vhd); off:
 --                                nothing at 300h, the PHY in reset
---    102 ET4000/W32i             C_MENU_W32 (default on): the VGA is a Tseng ET4000/W32i
+--    107 ET4000/W32i             C_MENU_W32 (default on): the VGA is a Tseng ET4000/W32i
 --                                (CORE/sv/w32, z486_sources.py) with /z486/w32i.rom as its
 --                                BIOS (m2m-rom.asm, at the core's start); off, or on without
 --                                that file: the ET4000AX with /z486/boot1.rom. On by default
 --                                since 2026-12-12: a settings file from an older menu resets
 --                                to the defaults, and the W32i came up off on every card the
 --                                core had not seen yet
---    103 ----
---    104 Help
---    105 Reset the PC            C_MENU_RESET
---    106 ----
---    107 Close Menu
+--    108 ----
+--    109 Help
+--    110 Reset the PC            C_MENU_RESET
+--    111 ----
+--    112 Close Menu
 --
 -- The settings file keeps one byte per line: change CFG_SIG_VAL in m2m-rom.asm with every
 -- layout change (and MENU_HEAP_SIZE there when the menu grows).
-constant OPTM_SIZE         : natural := 108;
+constant OPTM_SIZE         : natural := 113;
 constant OPTM_DX           : natural := 24;
-constant OPTM_DY           : natural := 23;   -- the main menu's lines (0-4, 13-16, 24-25, 37, 45, 54, 61, 82, 101-107):
+constant OPTM_DY           : natural := 23;   -- the main menu's lines (0-4, 13-16, 24-25, 37, 45, 54, 61, 82, 106-112):
                                               -- at most 23: the window (+2) must fit the OSM's 25 rows
                                               -- (VGA_DY / FONT_DY; 25 lines wrapped its bottom to the top)
 
@@ -440,6 +451,11 @@ constant OPTM_ITEMS        : string :=
    " MT-32 (v1.07)\n"         &
    " CM-32L / LAPC-I\n"       &
    "\n"                       &
+   " MT-32 output\n"          &
+   "\n"                       &
+   " Clean\n"                 &
+   " Authentic\n"             &
+   "\n"                       &
    " MT-32 volume\n"          &
    "\n"                       &
    " Full\n"                  &
@@ -477,6 +493,7 @@ constant OPTM_G_JOYA       : integer := 21;
 constant OPTM_G_JOYS       : integer := 22;
 constant OPTM_G_W32        : integer := 23;
 constant OPTM_G_MT32MOD    : integer := 24;
+constant OPTM_G_MT32OUT    : integer := 25;
 
 type OPTM_GTYPE is array (0 to OPTM_SIZE - 1) of integer range 0 to 2**OPTM_GTC- 1;
 
@@ -574,20 +591,25 @@ constant OPTM_GROUPS       : OPTM_GTYPE := ( OPTM_G_TEXT + OPTM_G_HEADLINE,     
                                              OPTM_G_MT32MOD + OPTM_G_STDSEL,           -- 91 MT-32 (v1.07)
                                              OPTM_G_MT32MOD,                           -- 92 CM-32L / LAPC-I
                                              OPTM_G_LINE,                              -- 93
-                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 94 MT-32 volume
+                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 94 MT-32 output
                                              OPTM_G_LINE,                              -- 95
-                                             OPTM_G_MT32VOL,                           -- 96 Full
-                                             OPTM_G_MT32VOL + OPTM_G_STDSEL,           -- 97 -6 dB
-                                             OPTM_G_MT32VOL,                           -- 98 -12 dB
-                                             OPTM_G_LINE,                              -- 99
-                                             OPTM_G_CLOSE + OPTM_G_SUBMENU,            -- 100 Back
-                                             OPTM_G_NET + OPTM_G_SINGLESEL,            -- 101 Network card
-                                             OPTM_G_W32 + OPTM_G_SINGLESEL + OPTM_G_STDSEL, -- 102 ET4000/W32i
-                                             OPTM_G_LINE,                              -- 103
-                                             OPTM_G_HELP,                              -- 104 Help
-                                             OPTM_G_RESET + OPTM_G_SINGLESEL,          -- 105 Reset the PC
-                                             OPTM_G_LINE,                              -- 106
-                                             OPTM_G_CLOSE                              -- 107 Close Menu
+                                             OPTM_G_MT32OUT + OPTM_G_STDSEL,           -- 96 Clean
+                                             OPTM_G_MT32OUT,                           -- 97 Authentic
+                                             OPTM_G_LINE,                              -- 98
+                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 99 MT-32 volume
+                                             OPTM_G_LINE,                              -- 100
+                                             OPTM_G_MT32VOL,                           -- 101 Full
+                                             OPTM_G_MT32VOL + OPTM_G_STDSEL,           -- 102 -6 dB
+                                             OPTM_G_MT32VOL,                           -- 103 -12 dB
+                                             OPTM_G_LINE,                              -- 104
+                                             OPTM_G_CLOSE + OPTM_G_SUBMENU,            -- 105 Back
+                                             OPTM_G_NET + OPTM_G_SINGLESEL,            -- 106 Network card
+                                             OPTM_G_W32 + OPTM_G_SINGLESEL + OPTM_G_STDSEL, -- 107 ET4000/W32i
+                                             OPTM_G_LINE,                              -- 108
+                                             OPTM_G_HELP,                              -- 109 Help
+                                             OPTM_G_RESET + OPTM_G_SINGLESEL,          -- 110 Reset the PC
+                                             OPTM_G_LINE,                              -- 111
+                                             OPTM_G_CLOSE                              -- 112 Close Menu
                                            );
 
 -- Greyed out (M2M-UPSTREAM menu-rows, as Megamiga's config.vhd): an item of group "grp" whose

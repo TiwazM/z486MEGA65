@@ -66,6 +66,9 @@ module mt32_z486 #(
     input  wire        sfx_ok,         // clk_sys: the PCM ROM's second half is in HyperRAM
     input  wire [1:0]  vol_shift,      // clk_root: the menu's volume, 0/-6/-12 dB, applied
                                        // before the mix's 16-bit clip (mt32_la32 pre_shift)
+    input  wire        dac_clean,      // clk_root: 1 = the LA32's plain sum, doubled after the
+                                       // volume (Munt's default); 0 = the real DAC's bit order,
+                                       // whose peaks beyond half the range wrap (mt32_la32 dac_clean)
 
     // the PCM ROM's second half from HyperRAM (clk_sys; mega65.vhd mt32_hrarb): one 64-bit word
     // of four PCM words at a time, the ROM's words {ROM[2a+1], ROM[2a]} as the loader wrote them
@@ -587,6 +590,7 @@ module mt32_z486 #(
         .la32_int (fe_int),
         .clk_root (clk_root), .root_rst (root_rst),
         .pre_shift(vol_shift),
+        .dac_clean(dac_clean),
         .tick     (tick),
         .pcm_req_valid (creq_v), .pcm_req_ready (creq_r),
         .pcm_addr      (caddr),

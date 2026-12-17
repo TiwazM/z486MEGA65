@@ -1702,7 +1702,8 @@ CFG_SIGSET      SYSCALL(enter, 1)
 ; The menu's layout version (config.vhd): change it with every change of the
 ; menu lines. At most 3 characters (CFG_SIGCHECK's buffer).
 CFG_SIG_KEY     .ASCII_W "menu"
-CFG_SIG_VAL     .ASCII_W "29"                   ; 29: "MT-32 model" (108 lines);
+CFG_SIG_VAL     .ASCII_W "30"                   ; 30: "MT-32 output" (113 lines);
+                                                ; 29: "MT-32 model" (108 lines);
                                                 ; 28: "ET4000/W32i" (103 lines; the
                                                 ; MT32 branch renamed the Sound
                                                 ; submenu's GUS lines MT-32, same
@@ -1869,9 +1870,10 @@ SDD_DEVSEL      .BLOCK  2                       ; SAVE_DEVSEL's
 #include "cdimage_vars.asm"
 
 ; The menu heap (Megamiga hard rule 11): the menu structure plus OPTM_HEAP;
-; for this 108-line menu: 20 + 1070 item characters + 1 + 5 x 108 (the line
-; arrays and the dependency array) + 1 + (8 submenus + 4 manual loads + 1) x
-; 26 (SCR$OSM_O_DX) = 1970 words (the 103-line one before "MT-32 model":
+; for this 113-line menu: 20 + 1104 item characters (a "\n" counts one) + 1 +
+; 5 x 113 (the line arrays and the dependency array) + 1 + (8 submenus + 4
+; manual loads + 1) x 26 (SCR$OSM_O_DX) = 2029 words (the 108-line one before
+; "MT-32 output": 1970; the 103-line one before "MT-32 model":
 ; 1898; the 102-line one before "ET4000/W32i": 1874; the 94-line one before the joystick's
 ; "Axes": 1775; the 93-line one before "Network card":
 ; 1756; the 88-line one before the joystick's
@@ -1892,7 +1894,7 @@ SDD_DEVSEL      .BLOCK  2                       ; SAVE_DEVSEL's
 ; corruption", error code 000D; with 832, the 46-line one 107: 006B; the
 ; 46-line one needed 939 of 960, before the "Refresh" submenu).
 ; The rest of the heap is the file browser's.
-MENU_HEAP_SIZE  .EQU 1984
+MENU_HEAP_SIZE  .EQU 2048
 
 #ifndef RELEASE
 HEAP_SIZE       .EQU 0
@@ -1900,7 +1902,9 @@ HEAP            .BLOCK 1
 #else
 ; HEAP + MENU_HEAP_SIZE + HEAP_SIZE must stay below VAR$STACK_START -
 ; STACK_SIZE (check HEAP and VAR$STACK_START in m2m-rom.lis)
-HEAP_SIZE       .EQU 17624                      ; (17626 before MT32_TDEV and
+HEAP_SIZE       .EQU 17560                      ; (17624 before MENU_HEAP_SIZE
+                                                ; grew by 64 to 2048: the same
+                                                ; end; 17626 before MT32_TDEV and
                                                 ; MT32_SKIP took two words: the same
                                                 ; end; 17691 before MENU_HEAP_SIZE
                                                 ; grew by 64 to 1984 and MT32_FAIL

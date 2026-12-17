@@ -322,11 +322,19 @@ through a small cache. Without `CM32L_PCM.ROM` those effects are silent.
 `tools/cm32test.py` writes `CM32TEST.MID`, which plays every key of the
 effects on channel 10: an MT-32 stays silent there, a CM-32L barks.
 
+"MT-32 output" is "Clean" (the default) or "Authentic". The real modules feed
+their DAC the LA32's sum doubled in an odd bit order: a peak beyond half the
+range wraps around instead of clipping, and a loud song clicks and crackles
+on its loudest notes at any volume. "Authentic" keeps that, bit for bit.
+"Clean" does what Munt (DOSBox, ScummVM) does by default: the sum is doubled
+plainly, after the volume, so at "-6 dB" nothing clips. Quiet music sounds the
+same either way.
+
 Below it, "MT-32 volume" sets the MT-32's level in the output: "Full",
 "-6 dB" (the default) or "-12 dB". It acts inside the module, before its mix of
 the dry sound and the reverb is clipped to 16 bits, so a lower setting gives
-loud songs headroom (General MIDI files through Windows crackle at "Full",
-on the CM-32L more than on the MT-32). The Sound Blaster's mixer and Windows'
+loud songs headroom (General MIDI files through Windows can clip at "Full").
+The Sound Blaster's mixer and Windows'
 Volume Control don't change it, as they didn't change a separate MT-32's.
 
 The MT-32 runs on when the PC resets (Ctrl+Alt+Del), as a real one does;

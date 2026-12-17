@@ -32,7 +32,7 @@ module tb_mt32;
 
     mt32_z486 dut (
         .clk_ctrl(clk_ctrl), .clk_root(clk_root), .clk_sys(clk_sys), .reset(reset),
-        .hold(hold), .cm_mode(1'b0), .sfx_ok(sfx_ok), .vol_shift(2'd0),
+        .hold(hold), .cm_mode(1'b0), .sfx_ok(sfx_ok), .vol_shift(2'd0), .dac_clean(1'b1),
         .hr_req(hr_req), .hr_addr(hr_addr), .hr_acc(hr_acc), .hr_val(hr_val), .hr_data(hr_data),
         .diag(),
         .run(1'b0), .midi_tx(midi_tx),

@@ -393,11 +393,12 @@ constant C_MENU_JOY_SNAP      : natural := 79;  -- with a ramp: back to centre a
 constant C_MENU_SND_SB        : natural := 85;  -- Sound: the SB16 alone (no MT-32)
 constant C_MENU_SND_MT32      : natural := 86;  -- Sound: the MT-32 alone (87: both, the default)
 constant C_MENU_MT32M_CM      : natural := 92;  -- MT-32 model: the CM-32L (91: the MT-32, the default)
-constant C_MENU_MT32V_FULL    : natural := 96;  -- MT-32 volume: full (97: -6 dB, the default)
-constant C_MENU_MT32V_12      : natural := 98;  -- MT-32 volume: -12 dB
-constant C_MENU_NET           : natural := 101; -- the NE2000 and the Ethernet port (default off)
-constant C_MENU_W32           : natural := 102; -- the VGA is an ET4000/W32i (default on; CORE/sv/w32)
-constant C_MENU_RESET         : natural := 105; -- momentary: m2m-rom.asm resets through the CSR
+constant C_MENU_MT32O_AUTH    : natural := 97;  -- MT-32 output: the real DAC's bit order (96: clean, the default)
+constant C_MENU_MT32V_FULL    : natural := 101; -- MT-32 volume: full (102: -6 dB, the default)
+constant C_MENU_MT32V_12      : natural := 103; -- MT-32 volume: -12 dB
+constant C_MENU_NET           : natural := 106; -- the NE2000 and the Ethernet port (default off)
+constant C_MENU_W32           : natural := 107; -- the VGA is an ET4000/W32i (default on; CORE/sv/w32)
+constant C_MENU_RESET         : natural := 110; -- momentary: m2m-rom.asm resets through the CSR
 
 -- The internal floppy drive as a PC drive writes (fdd_phys.vhd); false: a read-only build
 constant C_FDD_WRITE          : boolean := true;
@@ -899,6 +900,7 @@ component z486_mega65 is
       sb_enable          : in    std_logic;
       mt32_enable        : in    std_logic;
       mt32_vol           : in    std_logic_vector(1 downto 0);
+      mt32_clean         : in    std_logic;
       mt32_ld_valid      : in    std_logic;
       mt32_ld_ready      : out   std_logic;
       mt32_ld_crom       : in    std_logic;
@@ -1365,6 +1367,8 @@ begin
          mt32_enable        => not main_osm_control_i(C_MENU_SND_SB),
          -- the menu's "MT-32 volume": full, -6 dB (the default) or -12 dB
          mt32_vol           => main_mt32_vol,
+         -- the menu's "MT-32 output": clean (the default) or the real DAC's bit order
+         mt32_clean         => not main_osm_control_i(C_MENU_MT32O_AUTH),
          -- the MT-32's ROMs (C_DEV_PC_MT32 below)
          mt32_ld_valid      => not main_mt32_empty,
          mt32_ld_ready      => main_mt32_ready,

@@ -118,6 +118,7 @@ module z486_mega65 #(
     input  wire        sb_enable,          // the Sound Blaster 16 is there at 220h (the menu's Sound)
     input  wire        mt32_enable,        // the MT-32 is behind the MPU-401 (the menu's Sound)
     input  wire  [1:0] mt32_vol,           // its level in the output: 0 full, 1 -6 dB, 2 -12 dB
+    input  wire        mt32_clean,         // 1: its LA32's plain sum, 0: the real DAC's bit order
 
     // The MT-32's ROMs from QNICE (mega65.vhd's C_DEV_PC_MT32, clk_sys): one 16-bit word at a
     // time, {byte 2i+1, byte 2i} of the file: the control ROM's word mt32_ld_addr[14:0]
@@ -982,6 +983,18 @@ synchronizer #(
     .out(mt32_vol_audio)
 );
 
+// the menu's "MT-32 output" (static, two flops into clk_audio): clean, the LA32's sum as it is
+// (Munt's default), or the real boards' DAC bit order, whose peaks beyond half the range wrap
+wire        mt32_clean_audio;
+
+synchronizer #(
+    .DATA_WIDTH(1)
+) mt32_clean_sync (
+    .clk(clk_audio),
+    .in (mt32_clean),
+    .out(mt32_clean_audio)
+);
+
 mt32_z486 mt32 (
     .clk_ctrl   (clk_mt32),
     .clk_root   (clk_audio),
@@ -990,6 +1003,7 @@ mt32_z486 mt32 (
     .hold       (mt32_hold),
     .cm_mode    (mt32_cm),
     .vol_shift  (mt32_vol_audio),
+    .dac_clean  (mt32_clean_audio),
     .sfx_ok     (mt32_sfx),
     .hr_req     (mt32_hr_req),
     .hr_addr    (mt32_hr_addr),

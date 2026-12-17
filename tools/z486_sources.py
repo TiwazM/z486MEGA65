@@ -1268,15 +1268,61 @@ for _rel, _patches in RESET_PATCHES.items():
 # sound plus the reverb return (pre_shift: 0, -6, -12 dB). Applied after it, the volume could not
 # stop a loud song (General MIDI rock through Windows) from clipping, on the CM-32L the more (its
 # master volume is the VCA, after the clip); 0 is the card's mix bit for bit (2026-12-16)
+#
+# And the menu's "MT-32 output" (2026-12-17). On its way to the DAC the LA32's 16-bit sum is
+# doubled in the real boards' bit order (mt32-hdl la32_chip.sv fG1/fG2, Munt's GENERATION1/2): its
+# bit 14 dropped (MT-32) or moved to bit 0 (CM-32L), so a peak beyond half the range WRAPS - a
+# click at any volume, the same song crackling at -12 dB. Clean (dac_clean 1, the default) is
+# Munt's default instead (NICE, DOSBox and ScummVM): the chip hands out the plain sums (dac_pure)
+# and the wrapper doubles them in its 32-bit mix, AFTER the volume, so -6 dB never clips; the
+# reverb keeps its 16-bit side (the MT-32's return doubled here too, the CM-32L's input clipped
+# in the chip, Munt's NICE). dac_clean 0 is the chip's and the card's output bit for bit.
 MT32_VOL_PATCHES = {
     "rollin-llama/hdl/mt32/mt32_la32.sv": [
         ("    input  wire        root_rst,\n",
          "    input  wire        root_rst,\n"
-         "    input  wire [1:0]  pre_shift,     // z486 (z486_sources.py): the volume before the clip\n"),
+         "    input  wire [1:0]  pre_shift,     // z486 (z486_sources.py): the volume before the clip\n"
+         "    input  wire        dac_clean,     // z486: 1 = the LA32's plain sums, doubled after the volume\n"),
+        ("        .gen2    (gen2_e),\n",
+         "        .gen2    (gen2_e),\n"
+         "        .dac_pure(dac_clean),\n"),
+        ("    wire signed [31:0] wg_l = (32'($signed(h_ret_l)) * 32'sd174) >>> 8;",
+         "    wire signed [31:0] wg_l = ((32'($signed(h_ret_l)) <<< (dac_clean && !gen2_e)) * 32'sd174) >>> 8;"),
+        ("    wire signed [31:0] wg_r = (32'($signed(h_ret_r)) * 32'sd174) >>> 8;",
+         "    wire signed [31:0] wg_r = ((32'($signed(h_ret_r)) <<< (dac_clean && !gen2_e)) * 32'sd174) >>> 8;"),
         ("    assign mix_l = clip16(32'($signed(h_dry_l)) + 32'($signed(h_send_l)) + wg_l);",
-         "    assign mix_l = clip16($signed(32'($signed(h_dry_l)) + 32'($signed(h_send_l)) + wg_l) >>> pre_shift);"),
+         "    assign mix_l = clip16($signed(((32'($signed(h_dry_l)) + 32'($signed(h_send_l))) <<< dac_clean) + wg_l) >>> pre_shift);"),
         ("    assign mix_r = clip16(32'($signed(h_dry_r)) + 32'($signed(h_send_r)) + wg_r);",
-         "    assign mix_r = clip16($signed(32'($signed(h_dry_r)) + 32'($signed(h_send_r)) + wg_r) >>> pre_shift);"),
+         "    assign mix_r = clip16($signed(((32'($signed(h_dry_r)) + 32'($signed(h_send_r))) <<< dac_clean) + wg_r) >>> pre_shift);"),
+    ],
+    # (on la32_share's and la32_lutram's text: PATCHES apply after TRANSFORMS)
+    "mt32-hdl/rtl/la32_chip.sv": [
+        ("    input  wire         gen2,\n",
+         "    input  wire         gen2,\n"
+         "    input  wire         dac_pure,   // z486 (z486_sources.py): the plain sums, no DAC bit order\n"),
+        ("        return (w & 16'h8000) | ({w[14:0], 1'b0} & 16'h7FFE) | {15'b0, w[14]};\n"
+         "    endfunction\n",
+         "        return (w & 16'h8000) | ({w[14:0], 1'b0} & 16'h7FFE) | {15'b0, w[14]};\n"
+         "    endfunction\n"
+         "    // z486: Munt's NICE - doubled, clipped instead of wrapped\n"
+         "    function automatic logic signed [15:0] fnice(input logic signed [15:0] w);\n"
+         "        if (w > 16'sd16383)  return 16'sd32767;\n"
+         "        if (w < -16'sd16384) return -16'sd32768;\n"
+         "        return {w[14:0], 1'b0};\n"
+         "    endfunction\n"),
+        ("                    if (!gen2) begin\n"
+         "                        o_dry_l <= $signed(fG1(acc_dl));\n",
+         "                    if (dac_pure) begin\n"
+         "                        // z486: the sums as they are (mt32_la32 doubles them after the\n"
+         "                        // volume, the MT-32's reverb return too); the CM-32L's reverb\n"
+         "                        // input, 16 bits after the DAC, as Munt's NICE\n"
+         "                        o_dry_l <= acc_dl;  o_dry_r <= acc_dr;\n"
+         "                        o_snd_l <= acc_sl;  o_snd_r <= acc_sr;\n"
+         "                        o_rvi_l <= gen2 ? fnice(acc_sl) : acc_sl;\n"
+         "                        o_rvi_r <= gen2 ? fnice(acc_sr) : acc_sr;\n"
+         "                        o_ret_l <= rvout_l; o_ret_r <= rvout_r;\n"
+         "                    end else if (!gen2) begin\n"
+         "                        o_dry_l <= $signed(fG1(acc_dl));\n"),
     ],
 }
 for _rel, _patches in MT32_VOL_PATCHES.items():
