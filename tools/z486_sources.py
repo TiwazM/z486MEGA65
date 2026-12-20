@@ -115,6 +115,7 @@ PATCHES = {
          "    output reg        dbg_io_wr_stb,    // MEGA65: dbg_io_wr holds a new write\n"
          "    output            dbg_sb_cmd_wait,  // MEGA65: the Sound Blaster holds a DMA command back\n"
          "    input             sb_take_starved,  // MEGA65: sound_dsp.v's dma_take_starved\n"
+         "    input             sb_mixer_reset,   // MEGA65: the mixer to its reset levels (the menu)\n"
          "    output            dbg_sb_smp_stb,   // MEGA65: the Sound Blaster took a DMA output sample\n"
          "    output     [15:0] dbg_sb_smp_dif,   // MEGA65: its distance from the one before (left)\n"
          "    output     [15:0] dbg_sb_smp_pos,   // MEGA65: its index in the DSP's block\n"
@@ -165,6 +166,7 @@ PATCHES = {
         ("\t.sbp               (sbp),",
          "\t.sbp               (sbp),\n\n"
          "\t.dma_take_starved  (sb_take_starved),  // MEGA65 (z486_sources.py)\n"
+         "\t.mixer_reset       (sb_mixer_reset),\n"
          "\t.dbg_cmd_wait      (dbg_sb_cmd_wait),\n"
          "\t.dbg_smp_stb       (dbg_sb_smp_stb),\n"
          "\t.dbg_smp_dif       (dbg_sb_smp_dif),\n"
@@ -557,6 +559,7 @@ PATCHES = {
     "z486_MiSTer/src/soc/sound/sound.v": [
         ("\tinput      [27:0] clock_rate\n",
          "\tinput             dma_take_starved,  // MEGA65: sound_dsp.v (z486_sources.py)\n"
+         "\tinput             mixer_reset,       // MEGA65: the mixer to its reset levels (the menu)\n"
          "\toutput            dbg_cmd_wait,\n"
          "\toutput            dbg_smp_stb,\n"
          "\toutput     [15:0] dbg_smp_dif,\n"
@@ -579,6 +582,13 @@ PATCHES = {
          "\t.dbg_out_why       (dbg_out_why),\n"
          "\t.out_new_tgl       (dsp_new_tgl),\n"
          "\t.out_mute          (dsp_mute),"),
+        # The menu's "Reset mixer levels" (mega65.vhd: one clock on the item's edge) resets the
+        # mixer as a program's write of 00h to its register 00h does: a game that leaves its
+        # levels behind (Ultima Underworld II sets the voice per sound and keeps the last) no
+        # longer carries them into the next one, without resetting the PC
+        ("\tif(~rst_n || (write && sb_cs && address == 4'h5 && mixer_reg == 8'h00)) begin",
+         "\tif(~rst_n || mixer_reset ||   // MEGA65: the menu's \"Reset mixer levels\" (z486_sources.py)\n"
+         "\t   (write && sb_cs && address == 4'h5 && mixer_reg == 8'h00)) begin"),
         ("wire [15:0] dsp_value_l, dsp_value_r;",
          "wire [15:0] dsp_value_l, dsp_value_r;\n"
          "wire        dsp_new_tgl, dsp_mute;   // MEGA65 (z486_sources.py)"),

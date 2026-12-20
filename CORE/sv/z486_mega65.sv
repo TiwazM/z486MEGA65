@@ -152,6 +152,7 @@ module z486_mega65 #(
     // from the cache and from the SDRAM
     input  wire        l2_enable,
     input  wire        cache_off,          // z486's L1 caches off (every access uncached)
+    input  wire        sb_mixer_reset,     // the SB16 mixer to its reset levels (a clock: the menu)
     input  wire        sb_take_starved,    // a new Sound Blaster DMA command takes over a starved
                                            // transfer at once (sound_dsp.v, z486_sources.py)
     input  wire        inta_hold,          // the PIC holds its vector from the first INTA
@@ -708,6 +709,7 @@ system #(
     .dbg_io_wr_stb       (dbg_io_wr_stb),
     .dbg_sb_cmd_wait     (dbg_sb_cmd_wait),
     .sb_take_starved     (sb_take_starved),
+    .sb_mixer_reset      (sb_mixer_reset),
     .dbg_sb_smp_stb      (dbg_sb_smp_stb),
     .dbg_sb_smp_dif      (dbg_sb_smp_dif),
     .dbg_sb_smp_pos      (dbg_sb_smp_pos),

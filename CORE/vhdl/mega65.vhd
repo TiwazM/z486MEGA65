@@ -392,6 +392,7 @@ constant C_MENU_JOY_RAMP_SLOW : natural := 77;  -- the axes from the ramp, 0.7 s
 constant C_MENU_JOY_SNAP      : natural := 79;  -- with a ramp: back to centre at once (default off)
 constant C_MENU_SND_SB        : natural := 85;  -- Sound: the SB16 alone (no MT-32)
 constant C_MENU_SND_MT32      : natural := 86;  -- Sound: the MT-32 alone (87: both, the default)
+constant C_MENU_SB_MIXRST     : natural := 88;  -- momentary: the SB16 mixer to its reset levels
 constant C_MENU_MT32M_CM      : natural := 92;  -- MT-32 model: the CM-32L (91: the MT-32, the default)
 constant C_MENU_MT32O_AUTH    : natural := 97;  -- MT-32 output: the real DAC's bit order (96: clean, the default)
 constant C_MENU_MT32V_FULL    : natural := 101; -- MT-32 volume: full (102: -6 dB, the default)
@@ -425,6 +426,8 @@ signal main_rtc_sync          : std_logic := '0';   -- the PC restarts: its CMOS
 signal main_hr_rst            : std_logic;
 signal main_cpu_slow          : std_logic := '0';
 signal main_mt32_vol          : std_logic_vector(1 downto 0);    -- the menu's MT-32 volume: dB / 6
+signal main_mixrst_d          : std_logic := '0';                -- "Reset mixer levels" a clock ago
+signal main_sb_mixrst         : std_logic := '0';                -- its rising edge: one clock
 -- The MT-32's ROMs from QNICE (C_DEV_PC_MT32): one word per write through an async FIFO into
 -- main_clk ({crom, address, data}), then CTL 0x0056 bit 0 (they are in)
 signal qnice_mt32_push        : std_logic := '0';
@@ -942,6 +945,7 @@ component z486_mega65 is
       l2_enable          : in    std_logic;
       cache_off          : in    std_logic;
       sb_take_starved    : in    std_logic;
+      sb_mixer_reset     : in    std_logic;
       l2_hits            : out   std_logic_vector(31 downto 0);
       l2_misses          : out   std_logic_vector(31 downto 0);
       dbg_boot_stage     : out   std_logic_vector(2 downto 0);
@@ -1273,6 +1277,17 @@ begin
                     "10" when main_osm_control_i(C_MENU_MT32V_12) = '1' else
                     "01";
 
+   -- "Reset mixer levels" (momentary: the firmware unselects it again): one main clock on its
+   -- rising edge resets the SB16 mixer (sound.v, as a write of 00h to its register 00h). An edge,
+   -- not the level, so an item that stayed on could not hold the mixer in reset.
+   p_main_mixrst : process (main_clk)
+   begin
+      if rising_edge(main_clk) then
+         main_mixrst_d  <= main_osm_control_i(C_MENU_SB_MIXRST);
+         main_sb_mixrst <= main_osm_control_i(C_MENU_SB_MIXRST) and not main_mixrst_d;
+      end if;
+   end process p_main_mixrst;
+
    i_z486 : z486_mega65
       generic map (
          CLK_HZ             => CORE_CLK_SPEED
@@ -1423,6 +1438,7 @@ begin
          l2_enable          => main_l2_on(0),
          cache_off          => not main_l2_on(1),
          sb_take_starved    => not main_iot_arm(10),
+         sb_mixer_reset     => main_sb_mixrst,
          l2_hits            => main_l2_hits,
          l2_misses          => main_l2_misses,
 

@@ -1228,7 +1228,9 @@ BPT_POKE        INCRB
 ; (single-select: 1 = selected), R10 = the key. Output R8/R9: 0 = OK.
 ;
 ; "Reset the PC" is momentary: OSM_SEL_POST resets the core through the CSR
-; and unselects the item again (pc10-iii's way).
+; and unselects the item again (pc10-iii's way). "Reset mixer levels" is
+; momentary too: mega65.vhd resets the SB16 mixer on the item's rising edge,
+; OSM_SEL_POST only unselects it again.
 ; ----------------------------------------------------------------------------
 
 OSM_SEL_PRE     XOR     R8, R8
@@ -1236,6 +1238,8 @@ OSM_SEL_PRE     XOR     R8, R8
                 RET
 
 OSM_SEL_POST    INCRB
+                CMP     PC_OPTM_G_SBMIXRST, R8  ; "Reset mixer levels": the core
+                RBRA    _OSP_UNSEL, Z           ; acted on the edge: unselect it
                 CMP     PC_OPTM_G_RESET, R8
                 RBRA    _OSP_RET, !Z
 
@@ -1246,7 +1250,7 @@ _OSP_WAIT       SUB     1, R1
                 RBRA    _OSP_WAIT, !Z
                 AND     M2M$CSR_UN_RESET, @R0
 
-                MOVE    OPTM_CUR_SEL, R8        ; momentary: unselect again
+_OSP_UNSEL      MOVE    OPTM_CUR_SEL, R8        ; momentary: unselect again
                 MOVE    @R8, R8
                 XOR     R9, R9
                 RSUB    M2M$FORCE_MENU, 1
@@ -1702,7 +1706,10 @@ CFG_SIGSET      SYSCALL(enter, 1)
 ; The menu's layout version (config.vhd): change it with every change of the
 ; menu lines. At most 3 characters (CFG_SIGCHECK's buffer).
 CFG_SIG_KEY     .ASCII_W "menu"
-CFG_SIG_VAL     .ASCII_W "30"                   ; 30: "MT-32 output" (113 lines);
+CFG_SIG_VAL     .ASCII_W "30"                   ; "Reset mixer levels" on line 88 (a
+                                                ; rule before) keeps 30: a file's 0
+                                                ; there is the momentary item off;
+                                                ; 30: "MT-32 output" (113 lines);
                                                 ; 29: "MT-32 model" (108 lines);
                                                 ; 28: "ET4000/W32i" (103 lines; the
                                                 ; MT32 branch renamed the Sound
@@ -1870,9 +1877,11 @@ SDD_DEVSEL      .BLOCK  2                       ; SAVE_DEVSEL's
 #include "cdimage_vars.asm"
 
 ; The menu heap (Megamiga hard rule 11): the menu structure plus OPTM_HEAP;
-; for this 113-line menu: 20 + 1104 item characters (a "\n" counts one) + 1 +
+; for this 113-line menu: 20 + 1123 item characters (a "\n" counts one) + 1 +
 ; 5 x 113 (the line arrays and the dependency array) + 1 + (8 submenus + 4
-; manual loads + 1) x 26 (SCR$OSM_O_DX) = 2029 words (the 108-line one before
+; manual loads + 1) x 26 (SCR$OSM_O_DX) = 2048 words, the whole 2048 heap before
+; it grew to 2112 (2029 before "Reset mixer levels" took the Sound submenu's
+; line 88, a rule before; the 108-line one before
 ; "MT-32 output": 1970; the 103-line one before "MT-32 model":
 ; 1898; the 102-line one before "ET4000/W32i": 1874; the 94-line one before the joystick's
 ; "Axes": 1775; the 93-line one before "Network card":
@@ -1894,7 +1903,7 @@ SDD_DEVSEL      .BLOCK  2                       ; SAVE_DEVSEL's
 ; corruption", error code 000D; with 832, the 46-line one 107: 006B; the
 ; 46-line one needed 939 of 960, before the "Refresh" submenu).
 ; The rest of the heap is the file browser's.
-MENU_HEAP_SIZE  .EQU 2048
+MENU_HEAP_SIZE  .EQU 2112
 
 #ifndef RELEASE
 HEAP_SIZE       .EQU 0
@@ -1902,7 +1911,9 @@ HEAP            .BLOCK 1
 #else
 ; HEAP + MENU_HEAP_SIZE + HEAP_SIZE must stay below VAR$STACK_START -
 ; STACK_SIZE (check HEAP and VAR$STACK_START in m2m-rom.lis)
-HEAP_SIZE       .EQU 17560                      ; (17624 before MENU_HEAP_SIZE
+HEAP_SIZE       .EQU 17496                      ; (17560 before MENU_HEAP_SIZE
+                                                ; grew by 64 to 2112: the same
+                                                ; end; 17624 before MENU_HEAP_SIZE
                                                 ; grew by 64 to 2048: the same
                                                 ; end; 17626 before MT32_TDEV and
                                                 ; MT32_SKIP took two words: the same

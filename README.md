@@ -331,6 +331,14 @@ software finds no Sound Blaster; AdLib's FM at 388h and the CD audio stay.
 With "SB16" alone the core does not load the MT-32's ROMs and the MPU-401's
 MIDI goes nowhere. Reset the PC after a change.
 
+"Reset mixer levels" in the same submenu puts the Sound Blaster 16's mixer
+back to its start levels (master, voice, FM, CD and line at 29 of 31, every
+output switch on), as a program's mixer reset does, without resetting the PC.
+Some games set the mixer and leave it so: Ultima Underworld II sets the voice
+level per sound effect, and the next game's speech or effects then play at
+its last level, quiet or on one side only. A real SB16 keeps such levels over
+Ctrl+Alt+Del too. The MT-32 is not on that mixer: its level is "MT-32 volume".
+
 "MT-32 model" chooses the module: "MT-32 (v1.07)" (the default), the
 first-generation MT-32 that late-80s games were written for, or
 "CM-32L / LAPC-I", the second generation that Sierra's and others' early-90s

@@ -299,7 +299,12 @@ constant OPTM_S_SAVING     : string := "<Saving>";
 --    87    SB16 + MT-32          (default) both: the MT-32 behind the MPU-401 at 330h
 --                                (mt32_z486.sv; its ROMs /z486/MT32_CONTROL.ROM, MT32_PCM.ROM),
 --                                the SB16 at 220h
---    88    ----
+--    88    Reset mixer levels    C_MENU_SB_MIXRST, momentary (m2m-rom.asm unselects it again): the
+--                                SB16 mixer's volumes and switches back to their reset levels
+--                                (master, voice, FM, CD, line 29/31), as a write of 00h to its
+--                                register 00h, without resetting the PC: a game that leaves its
+--                                levels behind (Ultima Underworld II's voice, set per sound) no
+--                                longer carries them into the next one (sound.v via z486_sources.py)
 --    89    MT-32 model           headline: which Roland module (mt32_z486.sv cm_mode; the
 --                                firmware's MT32_LOAD loads its control ROM and holds the
 --                                machine meanwhile, at the core's start and when it changes)
@@ -445,7 +450,7 @@ constant OPTM_ITEMS        : string :=
    " SB16\n"                  &
    " MT-32\n"                 &
    " SB16 + MT-32\n"          &
-   "\n"                       &
+   " Reset mixer levels\n"    &
    " MT-32 model\n"           &
    "\n"                       &
    " MT-32 (v1.07)\n"         &
@@ -494,6 +499,7 @@ constant OPTM_G_JOYS       : integer := 22;
 constant OPTM_G_W32        : integer := 23;
 constant OPTM_G_MT32MOD    : integer := 24;
 constant OPTM_G_MT32OUT    : integer := 25;
+constant OPTM_G_SBMIXRST   : integer := 26;
 
 type OPTM_GTYPE is array (0 to OPTM_SIZE - 1) of integer range 0 to 2**OPTM_GTC- 1;
 
@@ -585,7 +591,7 @@ constant OPTM_GROUPS       : OPTM_GTYPE := ( OPTM_G_TEXT + OPTM_G_HEADLINE,     
                                              OPTM_G_SNDCARD,                           -- 85 SB16
                                              OPTM_G_SNDCARD,                           -- 86 MT-32
                                              OPTM_G_SNDCARD + OPTM_G_STDSEL,           -- 87 SB16 + MT-32
-                                             OPTM_G_LINE,                              -- 88
+                                             OPTM_G_SBMIXRST + OPTM_G_SINGLESEL,       -- 88 Reset mixer levels
                                              OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 89 MT-32 model
                                              OPTM_G_LINE,                              -- 90
                                              OPTM_G_MT32MOD + OPTM_G_STDSEL,           -- 91 MT-32 (v1.07)
