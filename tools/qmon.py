@@ -18,6 +18,10 @@
 #                             2 s); on/off switches it (on empties it first)
 #   qmon.py l1 on|off         z486's L1 caches (every access uncached while off; after on,
 #                             reset the PC: their lines may be stale)
+#   qmon.py fast [MASK|all|none]  z486's fast paths off one by one (debug, z486.sv
+#                             fast_off_sel, C_DEV_PC_CTL 0x0059): MASK in hex, a set bit turns
+#                             that path off (taken at the CPU's next pipeline flush); no
+#                             argument prints the mask with the paths' names
 #   qmon.py disks clear       zero the disks' statistics
 #   qmon.py disks watch [s]   sectors per second over s seconds (default 10)
 #   qmon.py xadc              the FPGA's temperature, VCCINT, VCCAUX, VCCBRAM: now, and the
@@ -378,6 +382,27 @@ def caches_set(bit, on):
     poke(0x8003, (v | bit) if on else (v & ~bit & 3))
     time.sleep(0.1)
     return dump(0x8003, 0x8003)[0] & 3
+
+
+FAST_PATHS = ("hardwired recipes and x87 direct (takes 3 with it)", "port B's dead-slot issue",
+              "branch-target lines and RET prediction", "VIPT direct loads", "VIPT fast RMW",
+              "microcode reads through the cache probe", "direct stores (sidecar)",
+              "paging's prefetch translation")
+
+
+def fast(arg):
+    pc_dev()
+    if arg:
+        m = {"all": 0xFF, "none": 0}.get(arg.lower())
+        poke(0x8059, (int(arg, 16) if m is None else m) & 0xFF)
+        time.sleep(0.05)
+    v = dump(0x8059, 0x8059)[0]
+    if v is None:
+        print("no answer")
+        return
+    print("fast paths off: %02X" % (v & 0xFF))
+    for b, name in enumerate(FAST_PATHS):
+        print("  %d %s  %s" % (b, "OFF" if v >> b & 1 else "on ", name))
 
 
 def l2(arg):
@@ -1111,6 +1136,8 @@ if args and args[0] == "l2":
 elif args and args[0] == "l1" and len(args) > 1 and args[1] in ("on", "off"):
     v = caches_set(2, args[1] == "on")
     print("L1 caches %s, L2 cache %s" % ("on" if v & 2 else "off", "on" if v & 1 else "off"))
+elif args and args[0] == "fast":
+    fast(args[1] if len(args) > 1 else "")
 elif args[:2] == ["disks", "clear"]:
     disks_clear()
 elif args[:2] == ["disks", "watch"]:

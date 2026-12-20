@@ -496,6 +496,8 @@ signal qnice_pc_roms_ok       : std_logic_vector(1 downto 0) := "00";
 signal main_sdram_clk         : std_logic;
 signal qnice_sdram_ps_target  : std_logic_vector(15 downto 0) := (others => '0');
 signal qnice_l2_on            : std_logic_vector(1 downto 0) := "11";  -- 0: the L2 (guest_l2.sv), 1: z486's L1
+signal qnice_fast_off         : std_logic_vector(7 downto 0) := x"00"; -- z486's fast paths off, one per bit
+signal main_fast_off          : std_logic_vector(7 downto 0);
 signal main_l2_on             : std_logic_vector(1 downto 0);
 signal qnice_hr_gap           : std_logic_vector(7 downto 0) := x"1D";  -- pc_mgmt's hr_gap_i (C_DEV_PC_CTL 0x0053)
 signal main_hr_gap            : std_logic_vector(7 downto 0);
@@ -944,6 +946,7 @@ component z486_mega65 is
       ram_size           : in    std_logic_vector(1 downto 0);
       l2_enable          : in    std_logic;
       cache_off          : in    std_logic;
+      fast_off_sel       : in    std_logic_vector(7 downto 0);
       sb_take_starved    : in    std_logic;
       sb_mixer_reset     : in    std_logic;
       l2_hits            : out   std_logic_vector(31 downto 0);
@@ -1437,6 +1440,7 @@ begin
          ram_size           => C_RAM_SIZE,
          l2_enable          => main_l2_on(0),
          cache_off          => not main_l2_on(1),
+         fast_off_sel       => main_fast_off,
          sb_take_starved    => not main_iot_arm(10),
          sb_mixer_reset     => main_sb_mixrst,
          l2_hits            => main_l2_hits,
@@ -2501,6 +2505,18 @@ begin
          dst_data_o => main_l2_on
       ); -- i_cdc_l2_on
 
+   -- z486's fast paths one by one (debug, z486.sv fast_off_sel): quasi-static, taken by the CPU
+   -- only at a pipeline flush
+   i_cdc_fast_off : entity work.cdc_stable
+      generic map (
+         G_DATA_SIZE => 8
+      )
+      port map (
+         src_data_i => qnice_fast_off,
+         dst_clk_i  => main_clk,
+         dst_data_o => main_fast_off
+      ); -- i_cdc_fast_off
+
    -- the least time before a read sector's interrupt (pc_mgmt.vhd's hr_gap_i, issue 7)
    i_cdc_hr_gap : entity work.cdc_stable
       generic map (
@@ -2856,6 +2872,11 @@ begin
    --                cleared with QNICE
    --    0x0057      read: the MT-32's engine frames repeated (a tick late), mod 65536
    --    0x0058      read: its engine ticks dropped, mod 65536 (mt32_la32's counters, quasi-static)
+   --    0x0059      bits 7..0 = z486's fast paths off, one per bit (debug, z486.sv fast_off_sel,
+   --                qmon.py fast): 0 hardwired recipes (takes 3 with it), 1 port B's dead slot,
+   --                2 branch-target lines and RET prediction, 3 VIPT direct loads, 4 VIPT RMW,
+   --                5 microcode reads through the probe, 6 direct stores, 7 paging's prefetch
+   --                translation; 0 after QNICE's reset (every path on)
    --    0x0010..17  read: the debug snapshot (p_main_dbg): status (bits 2..0 boot stage, 3 BIOS
    --                copied, 4/5 VGA BIOS signature checked/bad, 6 first instruction, 7 CPU PE,
    --                8 SDRAM busy, 9 PC in reset), POST count:code, CS, EIP low, EIP high,
@@ -2913,6 +2934,8 @@ begin
                qnice_sdram_ps_target <= qnice_dev_data_i;
             elsif qnice_dev_addr_i = x"0000003" then
                qnice_l2_on <= qnice_dev_data_i(1 downto 0);
+            elsif qnice_dev_addr_i = x"0000059" then
+               qnice_fast_off <= qnice_dev_data_i(7 downto 0);
             elsif qnice_dev_addr_i = x"0000004" then
                qnice_iot_arm(9 downto 0) <= '0' & qnice_dev_data_i(0) &
                                             std_logic_vector(unsigned(qnice_iot_arm(7 downto 0)) + 1);
@@ -2972,6 +2995,7 @@ begin
             qnice_mt32_cm       <= '0';
             qnice_mt32_sfx      <= '0';
             qnice_l2_on         <= "11";
+            qnice_fast_off      <= x"00";
             qnice_hr_gap        <= x"1D";
          end if;
       end if;
@@ -3040,6 +3064,7 @@ begin
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000056", x"000" & "0" & qnice_mt32_sfx & qnice_mt32_cm & qnice_mt32_ok);
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000057", qnice_mt32_diag(15 downto 0));
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000058", qnice_mt32_diag(31 downto 16));
+      put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000059", x"00" & qnice_fast_off);
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000054", qnice_dbg_w32(15 downto 0));
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000055", qnice_dbg_w32(31 downto 16));
       put(v_ctl and qnice_dev_addr_i(27 downto 12) = x"0001", "0000" & qnice_dbg_log_q);

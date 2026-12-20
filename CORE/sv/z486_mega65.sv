@@ -152,6 +152,7 @@ module z486_mega65 #(
     // from the cache and from the SDRAM
     input  wire        l2_enable,
     input  wire        cache_off,          // z486's L1 caches off (every access uncached)
+    input  wire  [7:0] fast_off_sel,       // debug: z486's fast paths one by one (z486.sv)
     input  wire        sb_mixer_reset,     // the SB16 mixer to its reset levels (a clock: the menu)
     input  wire        sb_take_starved,    // a new Sound Blaster DMA command takes over a starved
                                            // transfer at once (sound_dsp.v, z486_sources.py)
@@ -627,6 +628,7 @@ system #(
     .cpu_speed_osd       (cpu_slow ? 3'd1 : 3'd0), // OSD "56" = 33 (z486_sources.py), or full
     .fast_off            (1'b0),
     .cache_off           (cache_off),
+    .fast_off_sel        (fast_off_sel),
     .x87_off             (1'b0),
     .syscfg              (),
 

@@ -1338,6 +1338,22 @@ MT32_VOL_PATCHES = {
 for _rel, _patches in MT32_VOL_PATCHES.items():
     PATCHES.setdefault(_rel, []).extend(_patches)
 
+# z486's fast paths one by one (z486.sv fast_off_sel, 2026-12-18): a debug switch per path, set
+# from QNICE (mega65.vhd C_DEV_PC_CTL 0x0059, qmon.py fast), to find which one a program trips
+# over at full speed (Ultima Underworld 2's freezes). 0 = every path on, as before.
+FAST_SEL_PATCHES = {
+    "z486_MiSTer/src/system.sv": [
+        ("\tinput         fast_off,       // Dev menu: fast paths off",
+         "\tinput         fast_off,       // Dev menu: fast paths off\n"
+         "\tinput   [7:0] fast_off_sel,   // MEGA65 debug: z486's fast paths one by one (z486.sv)"),
+        ("\t.fast_off_req      (fast_off),",
+         "\t.fast_off_req      (fast_off),\n"
+         "\t.fast_off_sel      (fast_off_sel),"),
+    ],
+}
+for _rel, _patches in FAST_SEL_PATCHES.items():
+    PATCHES.setdefault(_rel, []).extend(_patches)
+
 
 def _manifest(path, base, skip=None):
     out = []
