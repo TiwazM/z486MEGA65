@@ -68,6 +68,15 @@ Rules (Megamiga's):
     FIFO beside `o_primv`) and sets the pixel black, white or inverted before
     the scaling filter. `CORE/sim/run_ascal_spr.sh` checks it against 86Box's
     rules.
+  - `crt-post` (`M2M/vhdl/av_pipeline/crt_post.vhd`, `ascal.vhd`,
+    `digital_pipeline.vhd`, `av_pipeline.vhd`, `framework.vhd`,
+    `top_mega65-r6.vhd`; 2026-11, the MEGA65 core's look since 2026-12-18): CRT
+    emulation after the scaler, before the menu overlay. ascal passes each output
+    line's vertical fraction and the upper input line's lowest bit
+    (`o_vline_frac`, `o_vline_odd`) with the pixels; `crt_post.vhd` does the
+    MEGA65 core's horizontal filter, scanlines on the core's own lines at any
+    scale and every second column a little darker. It replaced the earlier
+    `scanlines` (every second HDMI line darker). `CORE/sim/run_crt_post.sh`.
   - `typematic-time` (`M2M/rom/sysdef.asm`, `keyboard.asm`,
     `keyboard_vars.asm`): the cursor keys' repeat in the Shell's menus starts
     after 0.4 s and steps 20 times a second, timed with QNICE's cycle counter.

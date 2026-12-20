@@ -242,13 +242,15 @@ constant OPTM_S_SAVING     : string := "<Saving>";
 --    46    CRT emulation         headline
 --    47    ----
 --    48    Off                   (default)
---    49    VGA monitor           C_MENU_CRT_VGA: medium scanlines on the PC's 400 lines, soft
---                                beam, the 1084's mask, CRT colours
---    50    TV (200 lines)        C_MENU_CRT_TV: 200 scanlines (a pair of the VGA's lines each,
---                                the strong profile), soft beam, the 1084's mask, CRT
---                                colours
---    51    Trinitron             C_MENU_CRT_TRIN: a late-90s monitor, crisp: light scanlines,
---                                the aperture grille, CRT colours, no soft beam or glow
+--    49    MEGA65                C_MENU_CRT_M65: the MEGA65 core's look: a softer picture, the
+--                                lower half of each of the PC's lines at half brightness
+--                                (smooth at any scale), every second column a little darker;
+--                                200 scanlines in 320x200 and 320x240 games
+--    50    MEGA65 exact          C_MENU_CRT_EXACT: the same with the MEGA65's own rule, each
+--                                HDMI line bright or dark (uneven where the scale is not a
+--                                whole number)
+--    51    MEGA65 + mask         C_MENU_CRT_MASK: MEGA65 with its simulated shadow mask
+--                                (SHDEMU: every second column darker still)
 --    52    ----
 --    53    Back to main menu
 --    54  Refresh: %s             submenu: the PC's refresh rate (z486's video_f60)
@@ -411,9 +413,9 @@ constant OPTM_ITEMS        : string :=
    " CRT emulation\n"         &
    "\n"                       &
    " Off\n"                   &
-   " VGA monitor\n"           &
-   " TV (200 lines)\n"        &
-   " Trinitron\n"             &
+   " MEGA65\n"                &
+   " MEGA65 exact\n"          &
+   " MEGA65 + mask\n"         &
    "\n"                       &
    " Back to main menu\n"     &
    " Refresh: %s\n"           &
@@ -552,9 +554,9 @@ constant OPTM_GROUPS       : OPTM_GTYPE := ( OPTM_G_TEXT + OPTM_G_HEADLINE,     
                                              OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 46 CRT emulation
                                              OPTM_G_LINE,                              -- 47
                                              OPTM_G_CRT + OPTM_G_STDSEL,               -- 48 Off
-                                             OPTM_G_CRT,                               -- 49 VGA monitor
-                                             OPTM_G_CRT,                               -- 50 TV (200 lines)
-                                             OPTM_G_CRT,                               -- 51 Trinitron
+                                             OPTM_G_CRT,                               -- 49 MEGA65
+                                             OPTM_G_CRT,                               -- 50 MEGA65 exact
+                                             OPTM_G_CRT,                               -- 51 MEGA65 + mask
                                              OPTM_G_LINE,                              -- 52
                                              OPTM_G_CLOSE + OPTM_G_SUBMENU,            -- 53 Back
                                              OPTM_G_SUBMENU,                           -- 54 Refresh: %s

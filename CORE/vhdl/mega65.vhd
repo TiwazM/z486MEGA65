@@ -63,10 +63,10 @@ port (
    qnice_ascal_mode_o      : out std_logic_vector(1 downto 0);
    qnice_ascal_polyphase_o : out std_logic;
    qnice_ascal_triplebuf_o : out std_logic;
-   qnice_scanlines_o       : out std_logic_vector(1 downto 0);  -- 00 off, 01 light, 10 medium,
-                                                                -- 11 strong (crt_post.vhd)
-   -- M2M-UPSTREAM crt-post: bits 1..0 the mask (00 off, 01 aperture grille, 10 slot mask, 11
-   -- shadow mask), bit 2 glow, bit 3 CRT colours, bit 4 soft beam, bit 5 TV scanlines
+   qnice_scanlines_o       : out std_logic_vector(1 downto 0);  -- 00 off, 01 smooth, 10 the
+                                                                -- MEGA65's rule (crt_post.vhd)
+   -- M2M-UPSTREAM crt-post: bits 1..0 the MEGA65's shadow mask (/= 00), bits 2 and 3 unused,
+   -- bit 4 the horizontal filter, bit 5 scanlines a pair of the VGA's lines high
    qnice_crt_o             : out std_logic_vector(5 downto 0);
    -- M2M-UPSTREAM native: bit 24 = the picture unscaled in a 23..12 x 11..0 window
    qnice_native_o          : out std_logic_vector(24 downto 0);
@@ -380,9 +380,9 @@ constant C_MENU_HDMI_1280     : natural := 33;  -- M2M-UPSTREAM sxga-mode
 constant C_MENU_HDMI_NATIVE   : natural := 34;  -- M2M-UPSTREAM native: the PC's own resolution
 constant C_MENU_FLT_SMOOTH    : natural := 41;  -- (40: Sharp, the default)
 constant C_MENU_FLT_PIXELS    : natural := 42;
-constant C_MENU_CRT_VGA       : natural := 49;  -- CRT: a VGA monitor (48: off, the default)
-constant C_MENU_CRT_TV        : natural := 50;  -- CRT: a TV, 200 scanlines
-constant C_MENU_CRT_TRIN      : natural := 51;  -- CRT: a Trinitron, crisp
+constant C_MENU_CRT_M65       : natural := 49;  -- CRT: the MEGA65 core's look (48: off, the default)
+constant C_MENU_CRT_EXACT     : natural := 50;  -- CRT: the same, the MEGA65's own line rule
+constant C_MENU_CRT_MASK      : natural := 51;  -- CRT: the MEGA65's look with its shadow mask
 constant C_MENU_RF_ORIG       : natural := 58;  -- the VGA's own refresh (57: 60 Hz, the default)
 constant C_MENU_JOY_P5        : natural := 65;  -- the game port's fire 2 on pin 5 (64: pin 9)
 constant C_MENU_JOY_OFF       : natural := 66;  -- no joystick on the game port (201h reads FFh)
@@ -646,7 +646,6 @@ signal qnice_nat_size         : std_logic_vector(24 downto 0);
 signal qnice_nat_mode         : video_mode_type := C_VIDEO_HDMI_640_60;
 signal qnice_hdmi_mode        : video_mode_type;   -- the HDMI mode (native's or the menu's)
 signal qnice_crt_on           : std_logic;         -- the CRT menu: a mode, not native
-signal qnice_crt_soft         : std_logic;         -- VGA monitor or TV: soft beam, glow, 1084
 signal qnice_nat_on           : std_logic := '0';
 signal qnice_nat_w            : natural range 0 to 4095 := 640;
 signal qnice_nat_h            : natural range 0 to 4095 := 480;
@@ -2784,32 +2783,29 @@ begin
                                  "00" when qnice_osm_control_i(C_MENU_FLT_PIXELS) = '1' else
                                  "10";
    qnice_ascal_polyphase_o    <= '0';
-   -- the CRT emulation after the scaler (crt_post.vhd), none in native mode (no scaling, the
-   -- PC's own pixels): the CRT menu's modes,
-   --    VGA monitor  medium scanlines on the PC's 400 lines, soft beam, the 1084's mask
-   --    TV           200 scanlines (a pair of the VGA's lines each, the strong profile) when the
-   --                 VGA repeats each row (320x200, 320x240), else one strong scanline a line
-   --                 (text, 640x480: no detail lost); soft beam, the 1084's mask
-   -- (the glow, bit 2, is tied off at crt_post in digital_pipeline.vhd for the MT-32's room)
-   --    Trinitron    a crisp late-90s monitor: light scanlines, the aperture grille
-   -- all three with CRT colours
-   qnice_crt_on               <= (qnice_osm_control_i(C_MENU_CRT_VGA) or
-                                  qnice_osm_control_i(C_MENU_CRT_TV) or
-                                  qnice_osm_control_i(C_MENU_CRT_TRIN)) and
+   -- the CRT emulation after the scaler (crt_post.vhd: the MEGA65 core's look), none in native
+   -- mode (no scaling, the PC's own pixels): the CRT menu's modes,
+   --    MEGA65         the horizontal filter (4 pixels in the VGA's doubled modes, 2 otherwise),
+   --                   the lower half of each PC line at half brightness, smooth at any scale
+   --                   (a pair of the VGA's lines when it repeats each row: 320x200's 200
+   --                   scanlines), every second column at 240/255
+   --    MEGA65 exact   the same, each HDMI line bright or dark (the MEGA65's own rule)
+   --    MEGA65 + mask  MEGA65 with its simulated shadow mask (odd columns at 224/255)
+   -- (bits 2 and 3, glow and CRT colours, are not used by this crt_post)
+   qnice_crt_on               <= (qnice_osm_control_i(C_MENU_CRT_M65) or
+                                  qnice_osm_control_i(C_MENU_CRT_EXACT) or
+                                  qnice_osm_control_i(C_MENU_CRT_MASK)) and
                                  not qnice_osm_control_i(C_MENU_HDMI_NATIVE);
-   qnice_crt_soft             <= qnice_crt_on and not qnice_osm_control_i(C_MENU_CRT_TRIN);
    qnice_scanlines_o          <= "00" when qnice_crt_on = '0' else
-                                 "01" when qnice_osm_control_i(C_MENU_CRT_TRIN) = '1' else
-                                 "11" when qnice_osm_control_i(C_MENU_CRT_TV) = '1' else
-                                 "10";
-   qnice_crt_o(1 downto 0)    <= "00" when qnice_crt_on = '0' else
-                                 "01" when qnice_osm_control_i(C_MENU_CRT_TRIN) = '1' else
-                                 "11";                                        -- the 1084's mask
-   qnice_crt_o(2)             <= qnice_crt_soft;                              -- glow
-   qnice_crt_o(3)             <= qnice_crt_on;                                -- CRT colours
-   qnice_crt_o(4)             <= qnice_crt_soft;                              -- soft beam
-   qnice_crt_o(5)             <= qnice_crt_on and qnice_osm_control_i(C_MENU_CRT_TV) and
-                                 qnice_vga_dbl(0);                            -- TV: pairs
+                                 "10" when qnice_osm_control_i(C_MENU_CRT_EXACT) = '1' else
+                                 "01";
+   qnice_crt_o(1 downto 0)    <= "01" when qnice_crt_on = '1' and
+                                           qnice_osm_control_i(C_MENU_CRT_MASK) = '1' else
+                                 "00";                                        -- SHDEMU
+   qnice_crt_o(2)             <= '0';
+   qnice_crt_o(3)             <= '0';
+   qnice_crt_o(4)             <= qnice_crt_on;                                -- the filter
+   qnice_crt_o(5)             <= qnice_crt_on and qnice_vga_dbl(0);           -- 200 lines
    qnice_ascal_triplebuf_o    <= '1';         -- whole frames: the PC's 70 Hz text mode on 60 Hz
                                               -- HDMI tore while the screen changed
    qnice_flip_joyports_o      <= '0';

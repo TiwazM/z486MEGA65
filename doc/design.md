@@ -281,24 +281,35 @@ Part of [z486MEGA65](../README.md). How the core is put together: the plan, then
   uneven. The menu's "Filter" switches it (Sharp, Smooth = bilinear, Pixels =
   nearest neighbour). The CRT emulation is a stage behind ascal
   (`crt_post.vhd`, M2M-UPSTREAM crt-post, `digital_pipeline.vhd`), one HDMI
-  pixel a clock: CRT colours (gamma 1.15 and 1/8 less saturation), scanlines,
-  a soft beam ([1 4 6 4 1] / 16 across), a phosphor mask by output pixel
-  (MiSTer's shadowmask.sv way, at half strength) and glow (what is above 96,
-  blurred over 7 pixels and this and two lines up, half of it added back; tied
-  off in the MT32 branch, `glow_i => '0'` in digital_pipeline.vhd, for the
-  MT-32's room: -173 LUTs, 3 block RAM tiles, 6 DSPs). The
-  scanlines sit on the PC's own lines at any scale: ascal passes each output
-  line's place between two input lines (its vertical fraction, `o_vline_frac`)
-  and the input line's lowest bit (`o_vline_odd`) with the pixels, and the
-  stage weights the line by an electron beam's profile across the gap, wider
-  on bright pixels (a table of curves by place and brightness). For the TV
-  scanlines the beam is a pair of input lines high, but only while the VGA
-  repeats each row (CR09 bit 7 or maximum scan line 1: vga.v's
-  `vertical_doublescan`, brought out by `tools/z486_sources.py`): 320x200 gets
-  200 scanlines, text and 640x480 one a line. The menu's "CRT" picks a set:
-  VGA monitor, TV (200 lines), Trinitron. The old "Scanlines" (every second
-  output line darker) lined up with the PC's lines only in 1280x1024; in the
-  other modes the dark lines beat into bands.
+  pixel a clock, since 2026-12-18 the MEGA65 core's look (mega65-core's VIC-IV
+  horizontal filter and `pal_simulation.vhdl`, reimplemented for a scaled
+  picture): the average of a pixel and the ones before it (four in the VGA's
+  doubled modes, as the VIC-IV filters the C64's pixels; two otherwise, so text
+  keeps its strokes), the lower half of each of the PC's lines at half
+  brightness (the MEGA65 draws every second output line at 128 of 255) and
+  every second HDMI column at 240 of 255 (224 with the MEGA65's simulated
+  shadow mask). The MEGA65 draws each line on exactly two output lines; here a
+  PC line covers 2 to 5 HDMI lines: ascal passes each output line's place
+  between two input lines (its vertical fraction, `o_vline_frac`) and the input
+  line's lowest bit (`o_vline_odd`) with the pixels, and the stage darkens an
+  HDMI line by the share of its height that lies in a lower half (the height is
+  the fraction's step from the line before; an 8-step division at the line's
+  start, so the pixels wait 15 clocks). The MEGA65's own rule (an HDMI line
+  fully dark when its centre lies in a lower half, `sl_i` "10") is the menu's
+  "MEGA65 exact": it is uneven wherever a PC line is not a whole number of
+  HDMI lines, which is nearly every mode (400 lines on 720p are 1.8 HDMI
+  lines each). With fewer than two HDMI lines a unit (600 or 768 lines on
+  1024, text on 720p) there are no scanlines, as the MEGA65 has none in its
+  400-line mode. While the VGA repeats each row (CR09 bit 7 or maximum scan
+  line 1: vga.v's `vertical_doublescan`, brought out by
+  `tools/z486_sources.py`) the unit is a pair of input lines: 320x200 gets 200
+  scanlines, text and 640x480 one a line. The menu's "CRT" picks off, MEGA65,
+  MEGA65 exact or MEGA65 + mask. 341 LUTs and 3 DSPs out of context; the
+  version before (CRT colours, a beam profile by brightness, a soft beam,
+  phosphor masks and glow, as VGA monitor, TV and Trinitron) took about 1,040
+  LUTs and a block RAM tile. The old "Scanlines" (every second output line
+  darker) lined up with the PC's lines only in 1280x1024; in the other modes
+  the dark lines beat into bands.
   `CORE/sim/run_crt_post.sh` runs the stage (everything off passes the picture
   through); `run_ascal.sh` run 6 checks ascal's line position and pair bit
   against the pixels.
@@ -471,7 +482,7 @@ Part of [z486MEGA65](../README.md). How the core is put together: the plan, then
   BIN and cue sheets, checked against its own layout of the disc.
 - Menu: floppy A:, floppy B:, the internal drive (off, sounds, drive A: or
   drive B:), hard disk, CD-ROM, real floppy speed, HDMI mode, filter, CRT
-  (off, VGA monitor, TV, Trinitron), refresh ("60 Hz (HDMI)" or "Original (VGA)"), the joystick's fire 2 (pin 9 or pin 5),
+  (off, MEGA65, MEGA65 exact, MEGA65 + mask), refresh ("60 Hz (HDMI)" or "Original (VGA)"), the joystick's fire 2 (pin 9 or pin 5),
   help, "Reset the PC".
   The internal drive's Sounds is only available with "Real floppy speed" (the
   Megamiga fork's menu-rows rule, config.vhd `OPTM_AVAIL`, served through

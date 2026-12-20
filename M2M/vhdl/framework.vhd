@@ -249,9 +249,10 @@ port (
    qnice_ascal_mode_i      : in    std_logic_vector(1 downto 0);
    qnice_ascal_polyphase_i : in    std_logic;
    qnice_ascal_triplebuf_i : in    std_logic;
-   -- M2M-UPSTREAM scanlines (z486 for MEGA65, 2026-10-31; crt-post 2026-11-15): scanlines on
-   -- the core's own lines, 00 off, 01 light, 10 medium, 11 strong; qnice_crt_i bits 1..0 the
-   -- mask, bit 2 glow, bit 3 CRT colours, bit 4 soft beam, bit 5 TV scanlines (crt_post.vhd via
+   -- M2M-UPSTREAM scanlines (z486 for MEGA65, 2026-10-31; crt-post 2026-11-15, the MEGA65 core's
+   -- look 2026-12-18): scanlines on the core's own lines, 00 off, 01 smooth, 10 the MEGA65's
+   -- rule; qnice_crt_i bits 1..0 the MEGA65's shadow mask (/= 00), bits 2 and 3 unused, bit 4
+   -- the horizontal filter, bit 5 scanlines a pair of lines high (crt_post.vhd via
    -- digital_pipeline.vhd)
    qnice_scanlines_i       : in    std_logic_vector(1 downto 0) := "00";
    qnice_crt_i             : in    std_logic_vector(5 downto 0) := "000000";

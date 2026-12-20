@@ -13,6 +13,8 @@ entity tb_crt_post is
       G_MASK  : natural := 1;
       G_GLOW  : natural := 1;
       G_GAMMA : natural := 1;
+      G_SOFT  : natural := 0;
+      G_TV    : natural := 0;
       G_OW    : natural := 960;
       G_OH    : natural := 720;
       G_NAME  : string  := "run"
@@ -86,6 +88,8 @@ begin
          mask_i  => std_logic_vector(to_unsigned(G_MASK, 2)),
          glow_i  => to_unsigned(G_GLOW, 1)(0),
          gamma_i => to_unsigned(G_GAMMA, 1)(0),
+         soft_i  => to_unsigned(G_SOFT, 1)(0),
+         tv_i    => to_unsigned(G_TV, 1)(0),
          vfrac_i => vfrac, vodd_i => vodd,
          r_i => r_i, g_i => g_i, b_i => b_i, hs_i => hs_i, vs_i => vs_i, de_i => de_i,
          r_o => r_o, g_o => g_o, b_o => b_o, hs_o => hs_o, vs_o => vs_o, de_o => de_o);

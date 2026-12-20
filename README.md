@@ -34,11 +34,12 @@ plays games from the CD era. The current version is **v0.5** (see
   or the PC's own native resolution (with "Refresh: Original (VGA)", DOS text and 320x200 at 70 Hz,
   as a VGA card sends them)
 - Scaling filters (Sharp, Smooth, Pixels)
-- CRT emulation after the scaler, at any HDMI resolution: "VGA monitor"
-  (scanlines on the PC's own lines, wider on bright pixels, a soft beam, the
-  Commodore 1084's shadow mask), "TV (200 lines)" (one scanline
-  per game row in 320x200 and 320x240 games) and "Trinitron" (crisp, an
-  aperture grille, for Windows and SVGA)
+- CRT emulation after the scaler, the MEGA65 core's look at any HDMI
+  resolution: a slightly soft picture, scanlines on the PC's own lines (one per
+  game row in 320x200 and 320x240 games) and every second column a little
+  darker: "MEGA65" (smooth scanlines at any scale), "MEGA65 exact" (the
+  MEGA65's own rule, each HDMI line bright or dark) and "MEGA65 + mask" (its
+  simulated shadow mask)
 - No tearing on HDMI (the scaler keeps three frames)
 - VGA out: the HDMI picture, menu included, on the same steady clock, so LCDs
   sample it cleanly. For an analog monitor or a CRT, set HDMI to "Native" and

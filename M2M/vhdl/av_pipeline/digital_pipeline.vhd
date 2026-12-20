@@ -121,11 +121,11 @@ entity digital_pipeline is
 
       -- QNICE connection to ascal's mode register
       qnice_ascal_mode_i       : in  unsigned(4 downto 0);
-      -- M2M-UPSTREAM scanlines (z486 for MEGA65, 2026-10-31; crt-post 2026-11-15): scanlines on
-      -- the core's own lines at any scale, 00 off, 01 light, 10 medium, 11 strong, and
-      -- (hdmi_crt_i) bits 1..0 the mask (00 off, 01 aperture grille, 10 slot mask, 11 the
-      -- Commodore 1084's shadow mask), bit 2 glow, bit 3 CRT colours, bit 4 soft beam, bit 5
-      -- TV scanlines (crt_post.vhd; hdmi_clk_i domain)
+      -- M2M-UPSTREAM scanlines (z486 for MEGA65, 2026-10-31; crt-post 2026-11-15, the MEGA65
+      -- core's look 2026-12-18): scanlines on the core's own lines at any scale, 00 off,
+      -- 01 smooth, 10 the MEGA65's rule, and (hdmi_crt_i) bits 1..0 the MEGA65's shadow mask
+      -- (/= 00), bits 2 and 3 unused, bit 4 the horizontal filter, bit 5 scanlines a pair of
+      -- lines high (crt_post.vhd; hdmi_clk_i domain)
       hdmi_scanlines_i         : in  std_logic_vector(1 downto 0) := "00";
       hdmi_crt_i               : in  std_logic_vector(5 downto 0) := "000000";
       -- M2M-UPSTREAM native (z486 for MEGA65, 2026-10-31): bit 24 = ascal's window is 23..12 x
@@ -675,13 +675,13 @@ begin
       ); -- i_avm_decrease
 
    -- M2M-UPSTREAM crt-post (z486 for MEGA65, 2026-11-15; was M2M-UPSTREAM scanlines, every
-   -- second HDMI line darker): CRT emulation after the scaler and before the menu overlay:
-   -- gamma, scanlines on the core's own lines (ascal's o_vline_frac) at any scale, a phosphor
-   -- mask, glow. All off: the picture as it was, 12 clocks later (registered: the overlay's
-   -- blending behind it is this domain's slowest path).
-   -- z486 MT32 (2026-12-14): the glow is tied off here (not before the clock crossing, which
-   -- synthesis does not optimize through), so its line buffers and multipliers go: -173 LUTs,
-   -- 3 block RAM tiles, 6 DSPs (crt_post alone, out of context); hdmi_crt_i(2) is unused.
+   -- second HDMI line darker): CRT emulation after the scaler and before the menu overlay.
+   -- Since 2026-12-18 the MEGA65 core's look: its horizontal filter, scanlines on the core's
+   -- own lines (ascal's o_vline_frac) at any scale, every second column darker (341 LUTs,
+   -- 3 DSPs out of context; the earlier gamma/beam/mask/glow version took ~1,040 LUTs and a
+   -- block RAM tile). All off: the picture as it was, 19 clocks later (registered: the
+   -- overlay's blending behind it is this domain's slowest path). glow_i and gamma_i
+   -- (hdmi_crt_i(2) and (3)) are not used.
    i_crt_post : entity work.crt_post
       port map (
          clk_i    => hdmi_clk_i,
