@@ -1706,7 +1706,10 @@ CFG_SIGSET      SYSCALL(enter, 1)
 ; The menu's layout version (config.vhd): change it with every change of the
 ; menu lines. At most 3 characters (CFG_SIGCHECK's buffer).
 CFG_SIG_KEY     .ASCII_W "menu"
-CFG_SIG_VAL     .ASCII_W "30"                   ; the CRT menu's MEGA65 modes (the
+CFG_SIG_VAL     .ASCII_W "31"                   ; 31: 640x480 and 576p, no "MEGA65
+                                                ; exact" (114 lines; "Reset mixer
+                                                ; levels" moves to line 89);
+                                                ; the CRT menu's MEGA65 modes (the
                                                 ; same three lines) keep 30;
                                                 ; "Reset mixer levels" on line 88 (a
                                                 ; rule before) keeps 30: a file's 0
@@ -1879,12 +1882,12 @@ SDD_DEVSEL      .BLOCK  2                       ; SAVE_DEVSEL's
 #include "cdimage_vars.asm"
 
 ; The menu heap (Megamiga hard rule 11): the menu structure plus OPTM_HEAP;
-; for this 113-line menu: 20 + 1120 item characters (a "\n" counts one) + 1 +
-; 5 x 113 (the line arrays and the dependency array) + 1 + (8 submenus + 4
-; manual loads + 1) x 26 (SCR$OSM_O_DX) = 2045 words (2048 before the CRT
-; menu's MEGA65 modes, the whole 2048 heap before it grew to 2112; 2029 before
-; "Reset mixer levels" took the Sound submenu's line 88, a rule before; the
-; 108-line one before
+; for this 114-line menu: 20 + 1137 item characters (a "\n" counts one) + 1 +
+; 5 x 114 (the line arrays and the dependency array) + 1 + (8 submenus + 4
+; manual loads + 1) x 26 (SCR$OSM_O_DX) = 2067 words (the 113-line one before
+; 640x480 and 576p: 2045; 2048 before the CRT menu's MEGA65 modes, the whole
+; 2048 heap before it grew to 2112; 2029 before "Reset mixer levels" took the
+; Sound submenu's line 88, a rule before; the 108-line one before
 ; "MT-32 output": 1970; the 103-line one before "MT-32 model":
 ; 1898; the 102-line one before "ET4000/W32i": 1874; the 94-line one before the joystick's
 ; "Axes": 1775; the 93-line one before "Network card":

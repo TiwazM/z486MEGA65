@@ -831,6 +831,8 @@ begin
    -- Clock domain crossing: SYS to CORE
    i_sys2main: xpm_cdc_array_single
       generic map (
+         DEST_SYNC_FF => 2,  -- M2M-UPSTREAM unused-paths: 2 stages (was the default 4) for
+                             -- these slowly changing settings and measurements
          WIDTH => 2
       )
       port map (
@@ -854,6 +856,8 @@ begin
    -- Clock domain crossing: CORE to QNICE
    i_main2qnice: xpm_cdc_array_single
       generic map (
+         DEST_SYNC_FF => 2,  -- M2M-UPSTREAM unused-paths: 2 stages (was the default 4) for
+                             -- these slowly changing settings and measurements
          WIDTH => 16
       )
       port map (
@@ -881,6 +885,8 @@ begin
    -- Clock domain crossing: QNICE to CORE
    i_qnice2main: xpm_cdc_array_single
       generic map (
+         DEST_SYNC_FF => 2,  -- M2M-UPSTREAM unused-paths: 2 stages (was the default 4) for
+                             -- these slowly changing settings and measurements
          WIDTH => 615
       )
       port map (
@@ -948,19 +954,11 @@ begin
          m_avm_readdatavalid_i => hr_qnice_readdatavalid
       ); -- i_avm_fifo_qnice
 
-   -- Clock domain crossing: HR to QNICE
-   i_hr2qnice: entity work.cdc_stable
-      generic map (
-         G_DATA_SIZE => 64
-      )
-      port map (
-         src_clk_i                => hr_clk,
-         src_data_i(31 downto  0) => std_logic_vector(hr_count_long),
-         src_data_i(63 downto 32) => std_logic_vector(hr_count_short),
-         dst_clk_i                => qnice_clk,
-         dst_data_o(31 downto  0) => qnice_hr_count_long,
-         dst_data_o(63 downto 32) => qnice_hr_count_short
-      ); -- i_hr2qnice
+   -- M2M-UPSTREAM unused-paths (z486 for MEGA65, 2026-12-18): the HyperRAM statistics (QNICE
+   -- device C_SYS_HYPERRAM, 0x0041) are never read by z486's firmware: no crossing, the device
+   -- reads 0 (was i_hr2qnice, a cdc_stable of hr_count_long/short)
+   qnice_hr_count_long  <= (others => '0');
+   qnice_hr_count_short <= (others => '0');
 
 
    ---------------------------------------------------------------------------------------------------------------
@@ -987,7 +985,11 @@ begin
          G_ASCAL_ADAPTIVE        => ASCAL_ADAPTIVE,
          -- M2M-UPSTREAM w32-sprite (z486 for MEGA65, 2026-12-11): ascal's hardware cursor, from
          -- the core's globals.vhd
-         G_ASCAL_SPRITE          => ASCAL_SPRITE
+         G_ASCAL_SPRITE          => ASCAL_SPRITE,
+         -- M2M-UPSTREAM unused-paths (z486 for MEGA65, 2026-12-18): the analog video pipeline
+         -- and MiSTer's audio filter, from the core's globals.vhd
+         G_ANALOG_VIDEO          => ANALOG_VIDEO,
+         G_AUDIO_FILTER          => AUDIO_FILTER
       )
       port map (
          -- Input from Core

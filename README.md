@@ -30,15 +30,14 @@ plays games from the CD era. The current version is **v0.5** (see
   (no flickering mouse pointer), its accelerator and its linear window.
   Windows 95, Windows 98 and OS/2 drive it with their own W32 drivers (see
   [Getting started](#getting-started))
-- HDMI out at 720p, 480p, 800x600, 1024x768, 1280x960 (4:3), 1280x1024 (5:4),
+- HDMI out at 720p, 640x480, 480p, 576p (50 Hz), 800x600, 1024x768, 1280x960 (4:3), 1280x1024 (5:4),
   or the PC's own native resolution (with "Refresh: Original (VGA)", DOS text and 320x200 at 70 Hz,
   as a VGA card sends them)
 - Scaling filters (Sharp, Smooth, Pixels)
 - CRT emulation after the scaler, the MEGA65 core's look at any HDMI
   resolution: a slightly soft picture, scanlines on the PC's own lines (one per
   game row in 320x200 and 320x240 games) and every second column a little
-  darker: "MEGA65" (smooth scanlines at any scale), "MEGA65 exact" (the
-  MEGA65's own rule, each HDMI line bright or dark) and "MEGA65 + mask" (its
+  darker: "MEGA65" (smooth scanlines at any scale) and "MEGA65 + mask" (its
   simulated shadow mask)
 - No tearing on HDMI (the scaler keeps three frames)
 - VGA out: the HDMI picture, menu included, on the same steady clock, so LCDs

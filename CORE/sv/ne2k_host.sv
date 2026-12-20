@@ -12,8 +12,8 @@
 //   1000      flags: the host's byte (RX_AVAIL 04h = frames queued), the card's byte (1001)
 //   104C-1051 the station address (read at every card reset; read-only here: the card later
 //             writes its register mirror over it, and a soft reset must find the real one)
-//   1088      heartbeat (u32, never 0)     108C  signature CAFEBABEh: the card sends only
-//             while both say a host is there, else a transmit ends with TXE
+//   1088      heartbeat, 108C signature: no longer read (z486's ne2000_core.v knows the host is
+//             always there; MiSTer's daemon publishes them so the card can tell)
 //   2C04      RX head (the card's: written when it has taken a slot)
 //   2C06      RX tail (the host's: the next slot it fills)
 //   2C08      TX request sequence (written after a frame: send slot seq mod 8)
@@ -178,9 +178,6 @@ reg  [3:0] jq_cnt = 4'd0;
 reg        jack_seen = 1'b0;
 wire       job_open = (job_tgl != jack_now);
 
-reg [31:0] heartbeat = 32'd1;
-reg [15:0] hb_div = 16'd0;
-
 reg  [7:0] card_flags = 8'h00;          // the card's byte of 1000-1001 (1001)
 
 integer i;
@@ -245,10 +242,6 @@ always @(*) begin
         16'h104C: ctrl_word = mac[47:32];
         16'h104E: ctrl_word = mac[31:16];
         16'h1050: ctrl_word = mac[15:0];
-        16'h1088: ctrl_word = le16(heartbeat[15:0]);
-        16'h108A: ctrl_word = le16(heartbeat[31:16]);
-        16'h108C: ctrl_word = le16(16'hBABE);
-        16'h108E: ctrl_word = le16(16'hCAFE);
         16'h2C04: ctrl_word = le16({12'd0, rx_head});
         16'h2C06: ctrl_word = le16({12'd0, rx_tail});
         16'h2C08: ctrl_word = le16(tx_seq);
@@ -280,11 +273,6 @@ wire push_ok     = (seq_len != 11'd0) && (jq_cnt != 4'd8);
 
 always @(posedge clk) begin
     dma_ready <= 1'b0;
-
-    // The heartbeat: about once a millisecond, never 0
-    hb_div <= hb_div + 16'd1;
-    if (hb_div == 16'hFFFF)
-        heartbeat <= (heartbeat == 32'hFFFFFFFF) ? 32'd1 : heartbeat + 32'd1;
 
     case (mst)
         M_IDLE: if (dma_req) begin

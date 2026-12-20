@@ -216,150 +216,151 @@ constant OPTM_S_SAVING     : string := "<Saving>";
 --    26    HDMI mode             headline
 --    27    ----
 --    28    720p 60 Hz 16:9       C_MENU_HDMI_720P (default; the 4:3 picture between bars)
---    29    480p 59.94 Hz 4:3     C_MENU_HDMI_480P
---    30    800x600 60 Hz         C_MENU_HDMI_800
---    31    1024x768 60 Hz        C_MENU_HDMI_1024
---    32    1280x960 60 Hz 4:3    C_MENU_HDMI_960 (M2M-UPSTREAM sxga-mode: 90 MHz, reduced
+--    29    640x480 60 Hz         C_MENU_HDMI_640: the VGA's own 640x480 (4:3): 480-line
+--                                modes 1:1, 400-line ones x1.2
+--    30    480p 59.94 Hz 4:3     C_MENU_HDMI_480P
+--    31    576p 50 Hz 4:3        C_MENU_HDMI_576P: 720x576 at 50 Hz, the MEGA65's own PAL
+--                                mode (the PC's 60 or 70 frames a second shown at 50)
+--    32    800x600 60 Hz         C_MENU_HDMI_800
+--    33    1024x768 60 Hz        C_MENU_HDMI_1024
+--    34    1280x960 60 Hz 4:3    C_MENU_HDMI_960 (M2M-UPSTREAM sxga-mode: 90 MHz, reduced
 --                                blanking): the 4:3 picture filling it, 640x480 doubled
 --                                exactly, for a monitor that scales a 4:3 input to its height
---    33    1280x1024 60 Hz 5:4   C_MENU_HDMI_1280 (a 5:4 monitor's own resolution, reduced
+--    35    1280x1024 60 Hz 5:4   C_MENU_HDMI_1280 (a 5:4 monitor's own resolution, reduced
 --                                blanking: 1280x960 between bars, the monitor scales nothing)
---    34    Native resolution     C_MENU_HDMI_NATIVE: the PC's own resolution, the monitor
+--    36    Native resolution     C_MENU_HDMI_NATIVE: the PC's own resolution, the monitor
 --                                scales (720x400 text in 720x400 at 70 Hz with "Refresh:
 --                                Original", else in 720x480; 640x480, SVGA 1:1)
---    35    ----
---    36    Back to main menu
---    37  Filter: %s              submenu: ascal's interpolation
---    38    Scaling filter        headline
---    39    ----
---    40    Sharp                 (default): sharp bilinear
---    41    Smooth                C_MENU_FLT_SMOOTH: bilinear
---    42    Pixels                C_MENU_FLT_PIXELS: nearest neighbour
---    43    ----
---    44    Back to main menu
---    45  CRT: %s                 submenu: the CRT emulation after the scaler (crt_post.vhd), none
+--    37    ----
+--    38    Back to main menu
+--    39  Filter: %s              submenu: ascal's interpolation
+--    40    Scaling filter        headline
+--    41    ----
+--    42    Sharp                 (default): sharp bilinear
+--    43    Smooth                C_MENU_FLT_SMOOTH: bilinear
+--    44    Pixels                C_MENU_FLT_PIXELS: nearest neighbour
+--    45    ----
+--    46    Back to main menu
+--    47  CRT: %s                 submenu: the CRT emulation after the scaler (crt_post.vhd), none
 --                                in native mode
---    46    CRT emulation         headline
---    47    ----
---    48    Off                   (default)
---    49    MEGA65                C_MENU_CRT_M65: the MEGA65 core's look: a softer picture, the
+--    48    CRT emulation         headline
+--    49    ----
+--    50    Off                   (default)
+--    51    MEGA65                C_MENU_CRT_M65: the MEGA65 core's look: a softer picture, the
 --                                lower half of each of the PC's lines at half brightness
 --                                (smooth at any scale), every second column a little darker;
 --                                200 scanlines in 320x200 and 320x240 games
---    50    MEGA65 exact          C_MENU_CRT_EXACT: the same with the MEGA65's own rule, each
---                                HDMI line bright or dark (uneven where the scale is not a
---                                whole number)
---    51    MEGA65 + mask         C_MENU_CRT_MASK: MEGA65 with its simulated shadow mask
+--    52    MEGA65 + mask         C_MENU_CRT_MASK: MEGA65 with its simulated shadow mask
 --                                (SHDEMU: every second column darker still)
---    52    ----
---    53    Back to main menu
---    54  Refresh: %s             submenu: the PC's refresh rate (z486's video_f60)
---    55    PC refresh rate       headline
---    56    ----
---    57    60 Hz (HDMI)          (default) every mode retimed to 60 Hz: smooth on 60 Hz HDMI
---    58    Original (VGA)        C_MENU_RF_ORIG: the VGA's own timing (DOS text 70 Hz,
+--    53    ----
+--    54    Back to main menu
+--    55  Refresh: %s             submenu: the PC's refresh rate (z486's video_f60)
+--    56    PC refresh rate       headline
+--    57    ----
+--    58    60 Hz (HDMI)          (default) every mode retimed to 60 Hz: smooth on 60 Hz HDMI
+--    59    Original (VGA)        C_MENU_RF_ORIG: the VGA's own timing (DOS text 70 Hz,
 --                                31.5 kHz); native HDMI, and VGA (the HDMI picture), follow
---    59    ----
---    60    Back to main menu
---    61  Joystick: %s            submenu: the game port's joystick (port 2)
---    62    Joystick (port 2)     headline
---    63    ----
---    64    Pin 9 fire 2          (default) fire 2 on POT X, as the C64GS's second button
---    65    Pin 5 fire 2          C_MENU_JOY_P5: on POT Y, as some sticks have it
---    66    Off                   C_MENU_JOY_OFF: no joystick on the game port (201h reads FFh)
---    67    ----
---    68    Timing                headline: how the game port's axes answer (z486_MiSTer
+--    60    ----
+--    61    Back to main menu
+--    62  Joystick: %s            submenu: the game port's joystick (port 2)
+--    63    Joystick (port 2)     headline
+--    64    ----
+--    65    Pin 9 fire 2          (default) fire 2 on POT X, as the C64GS's second button
+--    66    Pin 5 fire 2          C_MENU_JOY_P5: on POT Y, as some sticks have it
+--    67    Off                   C_MENU_JOY_OFF: no joystick on the game port (201h reads FFh)
+--    68    ----
+--    69    Timing                headline: how the game port's axes answer (z486_MiSTer
 --                                joystick.v's timed input)
---    69    ----
---    70    Timed                 (default) as a real stick: the IBM formula, 1.1 us steps
---    71    Count                 C_MENU_JOY_COUNT: every 201h read counts the axes down
+--    70    ----
+--    71    Timed                 (default) as a real stick: the IBM formula, 1.1 us steps
+--    72    Count                 C_MENU_JOY_COUNT: every 201h read counts the axes down
 --                                (MiSTer's "Count 6+256"): for games that count their
 --                                reads, as Jazz Jackrabbit (its count ends at ~1000,
 --                                before a timed centre on this fast port)
---    72    ----
---    73    Axes                  headline: where the game port's axes come from
---    74    ----
---    75    Digital               (default) the stick's directions: each axis at one end or centre
---    76    Ramp 0.35 s           C_MENU_JOY_RAMP: joy_ramp.vhd: a held direction moves the axis
+--    73    ----
+--    74    Axes                  headline: where the game port's axes come from
+--    75    ----
+--    76    Digital               (default) the stick's directions: each axis at one end or centre
+--    77    Ramp 0.35 s           C_MENU_JOY_RAMP: joy_ramp.vhd: a held direction moves the axis
 --                                to its end in 0.35 s, a released one back in 0.1 s (joystick.v's
 --                                analog input; the directions don't reach the game port)
---    77    Ramp 0.7 s            C_MENU_JOY_RAMP_SLOW: the same in 0.7 s
---    78    ----
---    79    Snap to centre        C_MENU_JOY_SNAP (default off): with a ramp, a released axis is
+--    78    Ramp 0.7 s            C_MENU_JOY_RAMP_SLOW: the same in 0.7 s
+--    79    ----
+--    80    Snap to centre        C_MENU_JOY_SNAP (default off): with a ramp, a released axis is
 --                                back at centre at once
---    80    ----
---    81    Back to main menu
---    82  Sound: %s               submenu: the sound cards in the PC (options.asm cuts the
+--    81    ----
+--    82    Back to main menu
+--    83  Sound: %s               submenu: the sound cards in the PC (options.asm cuts the
 --                                line at OPTM_DX - 2 = 22 characters: the names stay short)
---    83    Sound cards           headline
---    84    ----
---    85    SB16                  C_MENU_SND_SB: the Sound Blaster 16 alone: no MT-32 (its
+--    84    Sound cards           headline
+--    85    ----
+--    86    SB16                  C_MENU_SND_SB: the Sound Blaster 16 alone: no MT-32 (its
 --                                ROMs are not loaded; MIDI at 330h goes nowhere)
---    86    MT-32                 C_MENU_SND_MT32: the Roland MT-32 alone: nothing answers at
+--    87    MT-32                 C_MENU_SND_MT32: the Roland MT-32 alone: nothing answers at
 --                                220-22F (z486_sources.py sb_enable); AdLib's OPL3 at 388 and
 --                                the CD audio stay, through the SB16 mixer's last levels
---    87    SB16 + MT-32          (default) both: the MT-32 behind the MPU-401 at 330h
+--    88    SB16 + MT-32          (default) both: the MT-32 behind the MPU-401 at 330h
 --                                (mt32_z486.sv; its ROMs /z486/MT32_CONTROL.ROM, MT32_PCM.ROM),
 --                                the SB16 at 220h
---    88    Reset mixer levels    C_MENU_SB_MIXRST, momentary (m2m-rom.asm unselects it again): the
+--    89    Reset mixer levels    C_MENU_SB_MIXRST, momentary (m2m-rom.asm unselects it again): the
 --                                SB16 mixer's volumes and switches back to their reset levels
 --                                (master, voice, FM, CD, line 29/31), as a write of 00h to its
 --                                register 00h, without resetting the PC: a game that leaves its
 --                                levels behind (Ultima Underworld II's voice, set per sound) no
 --                                longer carries them into the next one (sound.v via z486_sources.py)
---    89    MT-32 model           headline: which Roland module (mt32_z486.sv cm_mode; the
+--    90    MT-32 model           headline: which Roland module (mt32_z486.sv cm_mode; the
 --                                firmware's MT32_LOAD loads its control ROM and holds the
 --                                machine meanwhile, at the core's start and when it changes)
---    90    ----
---    91    MT-32 (v1.07)         (default) the first-generation MT-32: /z486/MT32_CONTROL.ROM
---    92    CM-32L / LAPC-I       C_MENU_MT32M_CM: the second generation (its sound effects, for
+--    91    ----
+--    92    MT-32 (v1.07)         (default) the first-generation MT-32: /z486/MT32_CONTROL.ROM
+--    93    CM-32L / LAPC-I       C_MENU_MT32M_CM: the second generation (its sound effects, for
 --                                Sierra's 1990s games): /z486/CM32L_CONTROL.ROM; the PCM ROM's first
 --                                512 KB are the MT-32's (MT32_PCM.ROM), its sound effects (the
 --                                second half, CM32L_PCM.ROM) in HyperRAM 0x600000
---    93    ----
---    94    MT-32 output          headline: what the LA32's sum becomes on its way to the DAC
+--    94    ----
+--    95    MT-32 output          headline: what the LA32's sum becomes on its way to the DAC
 --                                (mt32-hdl la32_chip.sv ST_FIN, z486_sources.py MT32_OUT_PATCHES)
---    95    ----
---    96    Clean                 (default) the sum as it is, doubled in mt32_la32's wide mix after
+--    96    ----
+--    97    Clean                 (default) the sum as it is, doubled in mt32_la32's wide mix after
 --                                the volume (the reverb's 16-bit input clipped), as Munt's default
 --                                (DOSBox, ScummVM): a loud song clips at "Full" at most
---    97    Authentic             C_MENU_MT32O_AUTH: the real boards' DAC bit order (the sum doubled,
+--    98    Authentic             C_MENU_MT32O_AUTH: the real boards' DAC bit order (the sum doubled,
 --                                its bit 14 dropped on the MT-32, moved to bit 0 on the CM-32L): a
 --                                peak beyond half the LA32's range wraps and clicks, as on the real
 --                                modules, at any volume
---    98    ----
---    99    MT-32 volume          headline: the MT-32's level in the output (z486_mega65.sv
+--    99    ----
+--    100   MT-32 volume          headline: the MT-32's level in the output (z486_mega65.sv
 --                                mt32_vol; it is added after the SB16 mixer, which leaves it
 --                                alone, so its full scale is the output's), applied in the module
 --                                before its mix is clipped: -6 and -12 dB are headroom for loud
 --                                songs (mt32_la32 pre_shift)
---    100   ----
---    101   Full                  C_MENU_MT32V_FULL: as the box's own line out (0 dB)
---    102   -6 dB                 (default)
---    103   -12 dB                C_MENU_MT32V_12
---    104   ----
---    105   Back to main menu
---    106 Network card            C_MENU_NET (default off): the NE2000 at 300h, IRQ 10
+--    101   ----
+--    102   Full                  C_MENU_MT32V_FULL: as the box's own line out (0 dB)
+--    103   -6 dB                 (default)
+--    104   -12 dB                C_MENU_MT32V_12
+--    105   ----
+--    106   Back to main menu
+--    107 Network card            C_MENU_NET (default off): the NE2000 at 300h, IRQ 10
 --                                (ne2000_z486.sv) on the Ethernet port (eth_port.vhd); off:
 --                                nothing at 300h, the PHY in reset
---    107 ET4000/W32i             C_MENU_W32 (default on): the VGA is a Tseng ET4000/W32i
+--    108 ET4000/W32i             C_MENU_W32 (default on): the VGA is a Tseng ET4000/W32i
 --                                (CORE/sv/w32, z486_sources.py) with /z486/w32i.rom as its
 --                                BIOS (m2m-rom.asm, at the core's start); off, or on without
 --                                that file: the ET4000AX with /z486/boot1.rom. On by default
 --                                since 2026-12-12: a settings file from an older menu resets
 --                                to the defaults, and the W32i came up off on every card the
 --                                core had not seen yet
---    108 ----
---    109 Help
---    110 Reset the PC            C_MENU_RESET
---    111 ----
---    112 Close Menu
+--    109 ----
+--    110 Help
+--    111 Reset the PC            C_MENU_RESET
+--    112 ----
+--    113 Close Menu
 --
 -- The settings file keeps one byte per line: change CFG_SIG_VAL in m2m-rom.asm with every
 -- layout change (and MENU_HEAP_SIZE there when the menu grows).
-constant OPTM_SIZE         : natural := 113;
+constant OPTM_SIZE         : natural := 114;
 constant OPTM_DX           : natural := 24;
-constant OPTM_DY           : natural := 23;   -- the main menu's lines (0-4, 13-16, 24-25, 37, 45, 54, 61, 82, 106-112):
+constant OPTM_DY           : natural := 23;   -- the main menu's lines (0-4, 13-16, 24-25, 39, 47, 55, 62, 83, 107-113):
                                               -- at most 23: the window (+2) must fit the OSM's 25 rows
                                               -- (VGA_DY / FONT_DY; 25 lines wrapped its bottom to the top)
 
@@ -393,7 +394,9 @@ constant OPTM_ITEMS        : string :=
    " HDMI mode\n"             &
    "\n"                       &
    " 720p 60 Hz 16:9\n"       &
+   " 640x480 60 Hz\n"         &
    " 480p 59.94 Hz 4:3\n"     &
+   " 576p 50 Hz 4:3\n"        &
    " 800x600 60 Hz\n"         &
    " 1024x768 60 Hz\n"        &
    " 1280x960 60 Hz 4:3\n"    &
@@ -414,7 +417,6 @@ constant OPTM_ITEMS        : string :=
    "\n"                       &
    " Off\n"                   &
    " MEGA65\n"                &
-   " MEGA65 exact\n"          &
    " MEGA65 + mask\n"         &
    "\n"                       &
    " Back to main menu\n"     &
@@ -534,90 +536,91 @@ constant OPTM_GROUPS       : OPTM_GTYPE := ( OPTM_G_TEXT + OPTM_G_HEADLINE,     
                                              OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 26 HDMI mode
                                              OPTM_G_LINE,                              -- 27
                                              OPTM_G_HDMI + OPTM_G_STDSEL,              -- 28 720p 60 Hz
-                                             OPTM_G_HDMI,                              -- 29 480p 59.94 Hz
-                                             OPTM_G_HDMI,                              -- 30 800x600 60 Hz
-                                             OPTM_G_HDMI,                              -- 31 1024x768 60 Hz
-                                             OPTM_G_HDMI,                              -- 32 1280x960 60 Hz
-                                             OPTM_G_HDMI,                              -- 33 1280x1024 60 Hz
-                                             OPTM_G_HDMI,                              -- 34 Native resolution
-                                             OPTM_G_LINE,                              -- 35
-                                             OPTM_G_CLOSE + OPTM_G_SUBMENU,            -- 36 Back
-                                             OPTM_G_SUBMENU,                           -- 37 Filter: %s
-                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 38 Scaling filter
-                                             OPTM_G_LINE,                              -- 39
-                                             OPTM_G_FILTER + OPTM_G_STDSEL,            -- 40 Sharp
-                                             OPTM_G_FILTER,                            -- 41 Smooth
-                                             OPTM_G_FILTER,                            -- 42 Pixels
-                                             OPTM_G_LINE,                              -- 43
-                                             OPTM_G_CLOSE + OPTM_G_SUBMENU,            -- 44 Back
-                                             OPTM_G_SUBMENU,                           -- 45 CRT: %s
-                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 46 CRT emulation
-                                             OPTM_G_LINE,                              -- 47
-                                             OPTM_G_CRT + OPTM_G_STDSEL,               -- 48 Off
-                                             OPTM_G_CRT,                               -- 49 MEGA65
-                                             OPTM_G_CRT,                               -- 50 MEGA65 exact
-                                             OPTM_G_CRT,                               -- 51 MEGA65 + mask
-                                             OPTM_G_LINE,                              -- 52
-                                             OPTM_G_CLOSE + OPTM_G_SUBMENU,            -- 53 Back
-                                             OPTM_G_SUBMENU,                           -- 54 Refresh: %s
-                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 55 PC refresh rate
-                                             OPTM_G_LINE,                              -- 56
-                                             OPTM_G_REFRESH + OPTM_G_STDSEL,           -- 57 60 Hz (HDMI)
-                                             OPTM_G_REFRESH,                           -- 58 Original (VGA)
-                                             OPTM_G_LINE,                              -- 59
-                                             OPTM_G_CLOSE + OPTM_G_SUBMENU,            -- 60 Back
-                                             OPTM_G_SUBMENU,                           -- 61 Joystick: %s
-                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 62 Joystick (port 2)
-                                             OPTM_G_LINE,                              -- 63
-                                             OPTM_G_JOY + OPTM_G_STDSEL,               -- 64 Pin 9 fire 2
-                                             OPTM_G_JOY,                               -- 65 Pin 5 fire 2
-                                             OPTM_G_JOY,                               -- 66 Off
-                                             OPTM_G_LINE,                              -- 67
-                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 68 Timing
-                                             OPTM_G_LINE,                              -- 69
-                                             OPTM_G_JOYT + OPTM_G_STDSEL,              -- 70 Timed
-                                             OPTM_G_JOYT,                              -- 71 Count
-                                             OPTM_G_LINE,                              -- 72
-                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 73 Axes
-                                             OPTM_G_LINE,                              -- 74
-                                             OPTM_G_JOYA + OPTM_G_STDSEL,              -- 75 Digital
-                                             OPTM_G_JOYA,                              -- 76 Ramp 0.35 s
-                                             OPTM_G_JOYA,                              -- 77 Ramp 0.7 s
-                                             OPTM_G_LINE,                              -- 78
-                                             OPTM_G_JOYS + OPTM_G_SINGLESEL,           -- 79 Snap to centre
-                                             OPTM_G_LINE,                              -- 80
-                                             OPTM_G_CLOSE + OPTM_G_SUBMENU,            -- 81 Back
-                                             OPTM_G_SUBMENU,                           -- 82 Sound: %s
-                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 83 Sound cards
-                                             OPTM_G_LINE,                              -- 84
-                                             OPTM_G_SNDCARD,                           -- 85 SB16
-                                             OPTM_G_SNDCARD,                           -- 86 MT-32
-                                             OPTM_G_SNDCARD + OPTM_G_STDSEL,           -- 87 SB16 + MT-32
-                                             OPTM_G_SBMIXRST + OPTM_G_SINGLESEL,       -- 88 Reset mixer levels
-                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 89 MT-32 model
-                                             OPTM_G_LINE,                              -- 90
-                                             OPTM_G_MT32MOD + OPTM_G_STDSEL,           -- 91 MT-32 (v1.07)
-                                             OPTM_G_MT32MOD,                           -- 92 CM-32L / LAPC-I
-                                             OPTM_G_LINE,                              -- 93
-                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 94 MT-32 output
-                                             OPTM_G_LINE,                              -- 95
-                                             OPTM_G_MT32OUT + OPTM_G_STDSEL,           -- 96 Clean
-                                             OPTM_G_MT32OUT,                           -- 97 Authentic
-                                             OPTM_G_LINE,                              -- 98
-                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 99 MT-32 volume
-                                             OPTM_G_LINE,                              -- 100
-                                             OPTM_G_MT32VOL,                           -- 101 Full
-                                             OPTM_G_MT32VOL + OPTM_G_STDSEL,           -- 102 -6 dB
-                                             OPTM_G_MT32VOL,                           -- 103 -12 dB
-                                             OPTM_G_LINE,                              -- 104
-                                             OPTM_G_CLOSE + OPTM_G_SUBMENU,            -- 105 Back
-                                             OPTM_G_NET + OPTM_G_SINGLESEL,            -- 106 Network card
-                                             OPTM_G_W32 + OPTM_G_SINGLESEL + OPTM_G_STDSEL, -- 107 ET4000/W32i
-                                             OPTM_G_LINE,                              -- 108
-                                             OPTM_G_HELP,                              -- 109 Help
-                                             OPTM_G_RESET + OPTM_G_SINGLESEL,          -- 110 Reset the PC
-                                             OPTM_G_LINE,                              -- 111
-                                             OPTM_G_CLOSE                              -- 112 Close Menu
+                                             OPTM_G_HDMI,                              -- 29 640x480 60 Hz
+                                             OPTM_G_HDMI,                              -- 30 480p 59.94 Hz
+                                             OPTM_G_HDMI,                              -- 31 576p 50 Hz
+                                             OPTM_G_HDMI,                              -- 32 800x600 60 Hz
+                                             OPTM_G_HDMI,                              -- 33 1024x768 60 Hz
+                                             OPTM_G_HDMI,                              -- 34 1280x960 60 Hz
+                                             OPTM_G_HDMI,                              -- 35 1280x1024 60 Hz
+                                             OPTM_G_HDMI,                              -- 36 Native resolution
+                                             OPTM_G_LINE,                              -- 37
+                                             OPTM_G_CLOSE + OPTM_G_SUBMENU,            -- 38 Back
+                                             OPTM_G_SUBMENU,                           -- 39 Filter: %s
+                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 40 Scaling filter
+                                             OPTM_G_LINE,                              -- 41
+                                             OPTM_G_FILTER + OPTM_G_STDSEL,            -- 42 Sharp
+                                             OPTM_G_FILTER,                            -- 43 Smooth
+                                             OPTM_G_FILTER,                            -- 44 Pixels
+                                             OPTM_G_LINE,                              -- 45
+                                             OPTM_G_CLOSE + OPTM_G_SUBMENU,            -- 46 Back
+                                             OPTM_G_SUBMENU,                           -- 47 CRT: %s
+                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 48 CRT emulation
+                                             OPTM_G_LINE,                              -- 49
+                                             OPTM_G_CRT + OPTM_G_STDSEL,               -- 50 Off
+                                             OPTM_G_CRT,                               -- 51 MEGA65
+                                             OPTM_G_CRT,                               -- 52 MEGA65 + mask
+                                             OPTM_G_LINE,                              -- 53
+                                             OPTM_G_CLOSE + OPTM_G_SUBMENU,            -- 54 Back
+                                             OPTM_G_SUBMENU,                           -- 55 Refresh: %s
+                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 56 PC refresh rate
+                                             OPTM_G_LINE,                              -- 57
+                                             OPTM_G_REFRESH + OPTM_G_STDSEL,           -- 58 60 Hz (HDMI)
+                                             OPTM_G_REFRESH,                           -- 59 Original (VGA)
+                                             OPTM_G_LINE,                              -- 60
+                                             OPTM_G_CLOSE + OPTM_G_SUBMENU,            -- 61 Back
+                                             OPTM_G_SUBMENU,                           -- 62 Joystick: %s
+                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 63 Joystick (port 2)
+                                             OPTM_G_LINE,                              -- 64
+                                             OPTM_G_JOY + OPTM_G_STDSEL,               -- 65 Pin 9 fire 2
+                                             OPTM_G_JOY,                               -- 66 Pin 5 fire 2
+                                             OPTM_G_JOY,                               -- 67 Off
+                                             OPTM_G_LINE,                              -- 68
+                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 69 Timing
+                                             OPTM_G_LINE,                              -- 70
+                                             OPTM_G_JOYT + OPTM_G_STDSEL,              -- 71 Timed
+                                             OPTM_G_JOYT,                              -- 72 Count
+                                             OPTM_G_LINE,                              -- 73
+                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 74 Axes
+                                             OPTM_G_LINE,                              -- 75
+                                             OPTM_G_JOYA + OPTM_G_STDSEL,              -- 76 Digital
+                                             OPTM_G_JOYA,                              -- 77 Ramp 0.35 s
+                                             OPTM_G_JOYA,                              -- 78 Ramp 0.7 s
+                                             OPTM_G_LINE,                              -- 79
+                                             OPTM_G_JOYS + OPTM_G_SINGLESEL,           -- 80 Snap to centre
+                                             OPTM_G_LINE,                              -- 81
+                                             OPTM_G_CLOSE + OPTM_G_SUBMENU,            -- 82 Back
+                                             OPTM_G_SUBMENU,                           -- 83 Sound: %s
+                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 84 Sound cards
+                                             OPTM_G_LINE,                              -- 85
+                                             OPTM_G_SNDCARD,                           -- 86 SB16
+                                             OPTM_G_SNDCARD,                           -- 87 MT-32
+                                             OPTM_G_SNDCARD + OPTM_G_STDSEL,           -- 88 SB16 + MT-32
+                                             OPTM_G_SBMIXRST + OPTM_G_SINGLESEL,       -- 89 Reset mixer levels
+                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 90 MT-32 model
+                                             OPTM_G_LINE,                              -- 91
+                                             OPTM_G_MT32MOD + OPTM_G_STDSEL,           -- 92 MT-32 (v1.07)
+                                             OPTM_G_MT32MOD,                           -- 93 CM-32L / LAPC-I
+                                             OPTM_G_LINE,                              -- 94
+                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 95 MT-32 output
+                                             OPTM_G_LINE,                              -- 96
+                                             OPTM_G_MT32OUT + OPTM_G_STDSEL,           -- 97 Clean
+                                             OPTM_G_MT32OUT,                           -- 98 Authentic
+                                             OPTM_G_LINE,                              -- 99
+                                             OPTM_G_TEXT + OPTM_G_HEADLINE,            -- 100 MT-32 volume
+                                             OPTM_G_LINE,                              -- 101
+                                             OPTM_G_MT32VOL,                           -- 102 Full
+                                             OPTM_G_MT32VOL + OPTM_G_STDSEL,           -- 103 -6 dB
+                                             OPTM_G_MT32VOL,                           -- 104 -12 dB
+                                             OPTM_G_LINE,                              -- 105
+                                             OPTM_G_CLOSE + OPTM_G_SUBMENU,            -- 106 Back
+                                             OPTM_G_NET + OPTM_G_SINGLESEL,            -- 107 Network card
+                                             OPTM_G_W32 + OPTM_G_SINGLESEL + OPTM_G_STDSEL, -- 108 ET4000/W32i
+                                             OPTM_G_LINE,                              -- 109
+                                             OPTM_G_HELP,                              -- 110 Help
+                                             OPTM_G_RESET + OPTM_G_SINGLESEL,          -- 111 Reset the PC
+                                             OPTM_G_LINE,                              -- 112
+                                             OPTM_G_CLOSE                              -- 113 Close Menu
                                            );
 
 -- Greyed out (M2M-UPSTREAM menu-rows, as Megamiga's config.vhd): an item of group "grp" whose

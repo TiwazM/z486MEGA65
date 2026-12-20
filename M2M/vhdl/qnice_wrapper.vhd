@@ -216,7 +216,8 @@ begin
          G_VGA_DX                => VGA_DX,
          G_VGA_DY                => VGA_DY,
          G_FONT_DX               => FONT_DX,
-         G_FONT_DY               => FONT_DY
+         G_FONT_DY               => FONT_DY,
+         G_CFD_REGS              => QNICE_CFD_REGS  -- M2M-UPSTREAM unused-paths (globals.vhd)
       )
       port map (
          clk50_i                 => clk_i,

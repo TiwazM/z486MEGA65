@@ -77,6 +77,23 @@ Rules (Megamiga's):
     MEGA65 core's horizontal filter, scanlines on the core's own lines at any
     scale and every second column a little darker. It replaced the earlier
     `scanlines` (every second HDMI line darker). `CORE/sim/run_crt_post.sh`.
+  - `unused-paths` (`M2M/vhdl/av_pipeline/av_pipeline.vhd`, `framework.vhd`,
+    `qnice_wrapper.vhd`, `QNICE/qnice.vhd`; 2026-12-18): parts z486 builds but
+    never uses, left out to make room on a full device (about 2,000 LUTs and
+    3,000 flip-flops less, 8 DSPs and a block RAM tile). `av_pipeline`'s
+    generics `G_ANALOG_VIDEO` (the analog pipeline with its OSM, scandoubler
+    and soft-blank: the VGA pins show the HDMI picture since `vga-from-hdmi`;
+    QNICE then reads the OSM VRAM back through its HDMI copy, which gets the
+    same writes) and `G_AUDIO_FILTER` (MiSTer's `audio_out`, which z486 never
+    turns on), both false in `CORE/vhdl/globals.vhd` (`ANALOG_VIDEO`,
+    `AUDIO_FILTER`); `qnice.vhd`'s `G_CFD_REGS` (`QNICE_CFD_REGS`, false: the
+    256 general purpose flags behind `M2M$CFD_ADDR`/`M2M$CFD_DATA` stay 0,
+    neither the firmware nor `mega65.vhd` uses them); the HyperRAM statistics
+    (device `C_SYS_HYPERRAM`, 0x0041, never read by z486's firmware) without
+    their clock crossing (`framework.vhd`, the device reads 0); and the
+    `xpm_cdc_array_single` crossings of settings and measurements in
+    `framework.vhd` and `av_pipeline.vhd` with 2 synchroniser stages instead of
+    the default 4.
   - `typematic-time` (`M2M/rom/sysdef.asm`, `keyboard.asm`,
     `keyboard_vars.asm`): the cursor keys' repeat in the Shell's menus starts
     after 0.4 s and steps 20 times a second, timed with QNICE's cycle counter.

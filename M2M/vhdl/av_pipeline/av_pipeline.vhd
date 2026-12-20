@@ -38,7 +38,15 @@ entity av_pipeline is
       -- M2M-UPSTREAM ascal-adaptive (z486 for MEGA65, 2026-11-15): see digital_pipeline.vhd
       G_ASCAL_ADAPTIVE        : boolean := true;
       -- M2M-UPSTREAM w32-sprite (z486 for MEGA65, 2026-12-11): see digital_pipeline.vhd
-      G_ASCAL_SPRITE          : boolean := false
+      G_ASCAL_SPRITE          : boolean := false;
+      -- M2M-UPSTREAM unused-paths (z486 for MEGA65, 2026-12-18): false leaves out the analog
+      -- video pipeline (its scandoubler, OSM, soft-blank and their CDC bits) for a core whose
+      -- VGA pins come from the digital pipeline (vga-from-hdmi); QNICE then reads the OSM
+      -- VRAM back through the HDMI copy, which gets the same writes
+      G_ANALOG_VIDEO          : boolean := true;
+      -- M2M-UPSTREAM unused-paths: false leaves out MiSTer's audio filter (audio_out) for a
+      -- core that never turns it on (qnice_audio_filter_i constant '0')
+      G_AUDIO_FILTER          : boolean := true
    );
    port (
       -- From CORE
@@ -345,6 +353,9 @@ signal analog_vblank          : std_logic;
 -- QNICE On Screen Menu selections
 signal hdmi_osm_control_m     : std_logic_vector(255 downto 0);
 
+-- M2M-UPSTREAM unused-paths: QNICE's read port of the HDMI copy of the OSM VRAM
+signal osm_hdmi_q             : std_logic_vector(15 downto 0);
+
 ---------------------------------------------------------------------------------------------
 -- MiSTer audio filter
 ---------------------------------------------------------------------------------------------
@@ -426,6 +437,8 @@ begin
    -- Clock domain crossing: QNICE to VIDEO
    i_qnice2video: xpm_cdc_array_single
       generic map (
+         DEST_SYNC_FF => 2,  -- M2M-UPSTREAM unused-paths: 2 stages (was the default 4) for
+                             -- these slowly changing settings and measurements
          WIDTH => 166   -- M2M-UPSTREAM screen-center: +48 for the four analog
                         -- overscan offsets, +24 for the analog pan pair
       )
@@ -473,6 +486,8 @@ begin
    -- Clock domain crossing: QNICE to AUDIO
    i_qnice2audio: xpm_cdc_array_single
       generic map (
+         DEST_SYNC_FF => 2,  -- M2M-UPSTREAM unused-paths: 2 stages (was the default 4) for
+                             -- these slowly changing settings and measurements
          WIDTH => 2
       )
       port map (
@@ -485,6 +500,8 @@ begin
       ); -- i_qnice2audio
 
 
+   -- M2M-UPSTREAM unused-paths: the filter only when the core may turn it on
+   gen_audio_filter : if G_AUDIO_FILTER generate
    i_audio_out : audio_out
       generic map (
          CLK_RATE => G_AUDIO_CLOCK_RATE
@@ -517,6 +534,12 @@ begin
          al          => audio_filt_left,
          ar          => audio_filt_right
       ); -- i_audio_out
+   end generate gen_audio_filter;
+
+   gen_no_audio_filter : if not G_AUDIO_FILTER generate
+      audio_filt_left  <= audio_left_i;
+      audio_filt_right <= audio_right_i;
+   end generate gen_no_audio_filter;
 
    select_or_mute_audio : process(all)
    begin
@@ -524,7 +547,7 @@ begin
          audio_left  <= (others => '0');
          audio_right <= (others => '0');
       else
-         if audio_filter = '0' then
+         if audio_filter = '0' or not G_AUDIO_FILTER then  -- M2M-UPSTREAM unused-paths
             audio_left  <= audio_left_i;
             audio_right <= audio_right_i;
          else
@@ -564,6 +587,9 @@ begin
          h_freq_o   => video_h_freq
       ); -- i_video_counters
 
+   -- M2M-UPSTREAM unused-paths: the analog soft-blank and pipeline only when the core uses
+   -- the analog picture
+   gen_analog_video : if G_ANALOG_VIDEO generate
    ---------------------------------------------------------------------------------------------
    -- M2M-UPSTREAM screen-center: analog overscan soft-blank (core-agnostic)
    --
@@ -756,10 +782,18 @@ begin
          video_osm_vram_addr_o   => video_osm_vram_addr,
          video_osm_vram_data_i   => video_osm_vram_data
       ); -- i_analog_pipeline
+   end generate gen_analog_video;
+
+   gen_no_analog_video : if not G_ANALOG_VIDEO generate
+      vdac_sync_n  <= '0';  -- as analog_pipeline.vhd: no sync on green
+      vdac_blank_n <= '1';  -- the VDAC never blanks
+   end generate gen_no_analog_video;
 
    -- Clock domain crossing: VIDEO to QNICE
    i_video2qnice: xpm_cdc_array_single
       generic map (
+         DEST_SYNC_FF => 2,  -- M2M-UPSTREAM unused-paths: 2 stages (was the default 4) for
+                             -- these slowly changing settings and measurements
          WIDTH => 137   -- M2M-UPSTREAM screen-center: +1 for the interlace flag
       )
       port map (
@@ -799,6 +833,8 @@ begin
    -- Clock domain crossing: QNICE to HDMI
    i_qnice2hdmi: xpm_cdc_array_single
       generic map (
+         DEST_SYNC_FF => 2,  -- M2M-UPSTREAM unused-paths: 2 stages (was the default 4) for
+                             -- these slowly changing settings and measurements
          WIDTH => 80                                  -- M2M-UPSTREAM scanlines, native, crt-post (was 47)
       )
       port map (
@@ -981,6 +1017,9 @@ begin
    -- On-Screen-Menu video and attribute RAM: Dual-clock QNICE and VIDEO
    ---------------------------------------------------------------------------------------------------------------
 
+   -- M2M-UPSTREAM unused-paths: without the analog pipeline only the HDMI copy is built, and
+   -- QNICE reads back through it (both copies get the same writes)
+   gen_osm_vram_vga : if G_ANALOG_VIDEO generate
    i_osm_vram_vga : entity work.dualport_2clk_ram_byteenable
       generic map (
          G_ADDR_WIDTH   => VRAM_ADDR_WIDTH,
@@ -1000,6 +1039,11 @@ begin
          b_address_i    => video_osm_vram_addr(VRAM_ADDR_WIDTH-1 downto 0),
          b_q_o          => video_osm_vram_data
       ); -- i_osm_vram_vga
+   end generate gen_osm_vram_vga;
+
+   gen_osm_q_hdmi : if not G_ANALOG_VIDEO generate
+      qnice_q_o <= osm_hdmi_q;
+   end generate gen_osm_q_hdmi;
 
 
    ---------------------------------------------------------------------------------------------------------------
@@ -1019,7 +1063,7 @@ begin
          a_data_i       => qnice_data_i,
          a_wren_i       => qnice_wren_i,
          a_byteenable_i => qnice_byteenable_i,
-         a_q_o          => open, -- TBD
+         a_q_o          => osm_hdmi_q,  -- M2M-UPSTREAM unused-paths (was open)
 
          b_clk_i        => hdmi_clk_i,
          b_address_i    => hdmi_osm_vram_addr(VRAM_ADDR_WIDTH-1 downto 0),

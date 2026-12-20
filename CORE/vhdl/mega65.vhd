@@ -372,34 +372,35 @@ constant C_MENU_REAL_SPEED    : natural := 15;  -- the floppy images at a real d
 constant C_MENU_BOOT_CD       : natural := 20;  -- boot: CD-ROM, then hard disk (19: floppy, then
 constant C_MENU_BOOT_HDD      : natural := 21;  -- hard disk, the default); hard disk only
 constant C_MENU_HDMI_720P     : natural := 28;
-constant C_MENU_HDMI_480P     : natural := 29;
-constant C_MENU_HDMI_800      : natural := 30;
-constant C_MENU_HDMI_1024     : natural := 31;
-constant C_MENU_HDMI_960      : natural := 32;  -- M2M-UPSTREAM sxga-mode: 1280x960
-constant C_MENU_HDMI_1280     : natural := 33;  -- M2M-UPSTREAM sxga-mode
-constant C_MENU_HDMI_NATIVE   : natural := 34;  -- M2M-UPSTREAM native: the PC's own resolution
-constant C_MENU_FLT_SMOOTH    : natural := 41;  -- (40: Sharp, the default)
-constant C_MENU_FLT_PIXELS    : natural := 42;
-constant C_MENU_CRT_M65       : natural := 49;  -- CRT: the MEGA65 core's look (48: off, the default)
-constant C_MENU_CRT_EXACT     : natural := 50;  -- CRT: the same, the MEGA65's own line rule
-constant C_MENU_CRT_MASK      : natural := 51;  -- CRT: the MEGA65's look with its shadow mask
-constant C_MENU_RF_ORIG       : natural := 58;  -- the VGA's own refresh (57: 60 Hz, the default)
-constant C_MENU_JOY_P5        : natural := 65;  -- the game port's fire 2 on pin 5 (64: pin 9)
-constant C_MENU_JOY_OFF       : natural := 66;  -- no joystick on the game port (201h reads FFh)
-constant C_MENU_JOY_COUNT     : natural := 71;  -- the game port counts reads (70: timed, the default)
-constant C_MENU_JOY_RAMP      : natural := 76;  -- the axes from the ramp, 0.35 s (75: Digital, the default)
-constant C_MENU_JOY_RAMP_SLOW : natural := 77;  -- the axes from the ramp, 0.7 s
-constant C_MENU_JOY_SNAP      : natural := 79;  -- with a ramp: back to centre at once (default off)
-constant C_MENU_SND_SB        : natural := 85;  -- Sound: the SB16 alone (no MT-32)
-constant C_MENU_SND_MT32      : natural := 86;  -- Sound: the MT-32 alone (87: both, the default)
-constant C_MENU_SB_MIXRST     : natural := 88;  -- momentary: the SB16 mixer to its reset levels
-constant C_MENU_MT32M_CM      : natural := 92;  -- MT-32 model: the CM-32L (91: the MT-32, the default)
-constant C_MENU_MT32O_AUTH    : natural := 97;  -- MT-32 output: the real DAC's bit order (96: clean, the default)
-constant C_MENU_MT32V_FULL    : natural := 101; -- MT-32 volume: full (102: -6 dB, the default)
-constant C_MENU_MT32V_12      : natural := 103; -- MT-32 volume: -12 dB
-constant C_MENU_NET           : natural := 106; -- the NE2000 and the Ethernet port (default off)
-constant C_MENU_W32           : natural := 107; -- the VGA is an ET4000/W32i (default on; CORE/sv/w32)
-constant C_MENU_RESET         : natural := 110; -- momentary: m2m-rom.asm resets through the CSR
+constant C_MENU_HDMI_640      : natural := 29;  -- 640x480 60 Hz
+constant C_MENU_HDMI_480P     : natural := 30;
+constant C_MENU_HDMI_576P     : natural := 31;  -- 576p 50 Hz (720x576, 4:3)
+constant C_MENU_HDMI_800      : natural := 32;
+constant C_MENU_HDMI_1024     : natural := 33;
+constant C_MENU_HDMI_960      : natural := 34;  -- M2M-UPSTREAM sxga-mode: 1280x960
+constant C_MENU_HDMI_1280     : natural := 35;  -- M2M-UPSTREAM sxga-mode
+constant C_MENU_HDMI_NATIVE   : natural := 36;  -- M2M-UPSTREAM native: the PC's own resolution
+constant C_MENU_FLT_SMOOTH    : natural := 43;  -- (42: Sharp, the default)
+constant C_MENU_FLT_PIXELS    : natural := 44;
+constant C_MENU_CRT_M65       : natural := 51;  -- CRT: the MEGA65 core's look (50: off, the default)
+constant C_MENU_CRT_MASK      : natural := 52;  -- CRT: the MEGA65's look with its shadow mask
+constant C_MENU_RF_ORIG       : natural := 59;  -- the VGA's own refresh (58: 60 Hz, the default)
+constant C_MENU_JOY_P5        : natural := 66;  -- the game port's fire 2 on pin 5 (65: pin 9)
+constant C_MENU_JOY_OFF       : natural := 67;  -- no joystick on the game port (201h reads FFh)
+constant C_MENU_JOY_COUNT     : natural := 72;  -- the game port counts reads (71: timed, the default)
+constant C_MENU_JOY_RAMP      : natural := 77;  -- the axes from the ramp, 0.35 s (76: Digital, the default)
+constant C_MENU_JOY_RAMP_SLOW : natural := 78;  -- the axes from the ramp, 0.7 s
+constant C_MENU_JOY_SNAP      : natural := 80;  -- with a ramp: back to centre at once (default off)
+constant C_MENU_SND_SB        : natural := 86;  -- Sound: the SB16 alone (no MT-32)
+constant C_MENU_SND_MT32      : natural := 87;  -- Sound: the MT-32 alone (88: both, the default)
+constant C_MENU_SB_MIXRST     : natural := 89;  -- momentary: the SB16 mixer to its reset levels
+constant C_MENU_MT32M_CM      : natural := 93;  -- MT-32 model: the CM-32L (92: the MT-32, the default)
+constant C_MENU_MT32O_AUTH    : natural := 98;  -- MT-32 output: the real DAC's bit order (97: clean, the default)
+constant C_MENU_MT32V_FULL    : natural := 102; -- MT-32 volume: full (103: -6 dB, the default)
+constant C_MENU_MT32V_12      : natural := 104; -- MT-32 volume: -12 dB
+constant C_MENU_NET           : natural := 107; -- the NE2000 and the Ethernet port (default off)
+constant C_MENU_W32           : natural := 108; -- the VGA is an ET4000/W32i (default on; CORE/sv/w32)
+constant C_MENU_RESET         : natural := 111; -- momentary: m2m-rom.asm resets through the CSR
 
 -- The internal floppy drive as a PC drive writes (fdd_phys.vhd); false: a read-only build
 constant C_FDD_WRITE          : boolean := true;
@@ -2755,7 +2756,9 @@ begin
                          C_VIDEO_SVGA_960_60   when qnice_osm_control_i(C_MENU_HDMI_960)  = '1' else
                          C_VIDEO_SVGA_1024_60  when qnice_osm_control_i(C_MENU_HDMI_1024) = '1' else
                          C_VIDEO_SVGA_800_60   when qnice_osm_control_i(C_MENU_HDMI_800)  = '1' else
+                         C_VIDEO_HDMI_4_3_50   when qnice_osm_control_i(C_MENU_HDMI_576P) = '1' else
                          C_VIDEO_HDMI_720_5994 when qnice_osm_control_i(C_MENU_HDMI_480P) = '1' else
+                         C_VIDEO_HDMI_640_60   when qnice_osm_control_i(C_MENU_HDMI_640)  = '1' else
                          C_VIDEO_HDMI_16_9_60;
    qnice_video_mode_o <= qnice_hdmi_mode;
 
@@ -2768,11 +2771,13 @@ begin
    qnice_zoom_crop_o          <= '0';
    -- The menu's size on HDMI (vga_osm.vhd draws cells of 16 - S pixels for the lowest set bit S,
    -- kept in the top right corner, M2M-UPSTREAM osm-anchor): half size in the 640- and 720-pixel
-   -- modes (480p and native's 400/480-line ones), where at full size the file browser filled the
-   -- picture: 8-pixel cells, the 8x8 font 1:1 and crisp (75 %, 12-pixel cells, looked soft on
+   -- modes (640x480, 480p, 576p and native's 400/480-line ones), where at full size the file
+   -- browser filled the picture: 8-pixel cells, the 8x8 font 1:1 and crisp (75 %, 12-pixel
+   -- cells, looked soft on
    -- the board, 2026-11-07); full size (the font doubled) in the others
    qnice_osm_cfg_scaling_o    <= "100000000" when qnice_hdmi_mode = C_VIDEO_HDMI_640_60   or
                                                   qnice_hdmi_mode = C_VIDEO_HDMI_720_5994 or
+                                                  qnice_hdmi_mode = C_VIDEO_HDMI_4_3_50   or
                                                   qnice_hdmi_mode = C_VIDEO_VGA_640_70    or
                                                   qnice_hdmi_mode = C_VIDEO_VGA_720_70    else
                                  "000000001";
@@ -2789,15 +2794,14 @@ begin
    --                   the lower half of each PC line at half brightness, smooth at any scale
    --                   (a pair of the VGA's lines when it repeats each row: 320x200's 200
    --                   scanlines), every second column at 240/255
-   --    MEGA65 exact   the same, each HDMI line bright or dark (the MEGA65's own rule)
    --    MEGA65 + mask  MEGA65 with its simulated shadow mask (odd columns at 224/255)
    -- (bits 2 and 3, glow and CRT colours, are not used by this crt_post)
    qnice_crt_on               <= (qnice_osm_control_i(C_MENU_CRT_M65) or
-                                  qnice_osm_control_i(C_MENU_CRT_EXACT) or
                                   qnice_osm_control_i(C_MENU_CRT_MASK)) and
                                  not qnice_osm_control_i(C_MENU_HDMI_NATIVE);
+   -- (crt_post's sl_i "10", the MEGA65's own rule of whole HDMI lines bright or dark, is not in
+   -- the menu: uneven wherever a PC line is not a whole number of HDMI lines, i.e. almost always)
    qnice_scanlines_o          <= "00" when qnice_crt_on = '0' else
-                                 "10" when qnice_osm_control_i(C_MENU_CRT_EXACT) = '1' else
                                  "01";
    qnice_crt_o(1 downto 0)    <= "01" when qnice_crt_on = '1' and
                                            qnice_osm_control_i(C_MENU_CRT_MASK) = '1' else

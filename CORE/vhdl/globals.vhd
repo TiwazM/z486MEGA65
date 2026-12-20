@@ -71,6 +71,15 @@ constant ASCAL_ADAPTIVE       : boolean := false;
 -- ascal's hardware cursor (M2M-UPSTREAM w32-sprite): the ET4000/W32i's sprite over the SVGA
 -- framebuffer picture (CORE/sv/w32/w32_sprite.sv)
 constant ASCAL_SPRITE         : boolean := true;
+-- The framework's analog video pipeline (M2M-UPSTREAM unused-paths): off, the VGA pins show the
+-- HDMI picture (vga-from-hdmi), so the analog scandoubler, its OSM and soft-blank had no output
+constant ANALOG_VIDEO         : boolean := false;
+-- MiSTer's audio filter (M2M-UPSTREAM unused-paths): off, mega65.vhd never turns it on
+-- (qnice_audio_filter_o is '0')
+constant AUDIO_FILTER         : boolean := false;
+-- QNICE's general purpose flags (M2M$CFD_ADDR/DATA, M2M-UPSTREAM unused-paths): off, neither the
+-- firmware nor mega65.vhd uses them (they would also set the HDMI input crop, words 4-7)
+constant QNICE_CFD_REGS       : boolean := false;
 
 --    FONT_*  size of one OSM character (the 8x8 strike, rendered as 16x16 cells)
 constant FONT_FILE            : string  := "../font/Anikki-8x8-m2m.rom";

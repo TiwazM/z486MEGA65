@@ -1,7 +1,10 @@
-// Copied for z486MEGA65 (2026-11-23), unchanged, from georgemog/ao486_MiSTer branch ne2000,
+// Copied for z486MEGA65 (2026-11-23) from georgemog/ao486_MiSTer branch ne2000,
 // commit a3d59535b124e2a207872e137e021f2b9eac1c6c (rtl/soc/ne2000/). The NE2000 / RTL8019AS
 // model is apolkosnik's Ethernet work (Minimig-AGA_MiSTer, branch Ethernet_shmem2, commit
 // 9598b936), licensed under the GNU GPL version 3 (see LICENSE).
+// z486 changes (2026-12-18, marked "z486:"): parts of the HPS-daemon mailbox that ne2k_host.sv
+// never answers are gone (the register-mirror writes, the heartbeat/signature poll and its
+// status write), and the station PROM is read-only.
 // ne2000_core.v -- NE2000 / RTL8019AS device model, bus-agnostic.
 //
 // Extracted in Phase 2 of NE2000_AO486_PLAN.md from the Minimig-AGA
@@ -413,8 +416,7 @@ reg [5:0]  bg_sync_slot;
 // combinationally in the same cycle it may write it, and the compare must see the
 // OLD value -- forcing ramstyle=logic guarantees synthesis matches the simulated
 // (combinational-read, non-blocking-write) behavior.
-(* ramstyle = "logic" *) reg [15:0] sync_shadow [0:49];
-reg [49:0] shadow_valid;
+// z486: the mirror and its shadow are gone (see BG_SYNC_WORD_REQ).
 reg        bg_polling_rx_flags;
 reg        bg_clear_rx_avail;
 // TCR.LB=01 internal-loopback local copy (see BG_LOOP_* above).
@@ -426,7 +428,22 @@ reg        bg_clear_rx_avail;
 // (BG_READ_PAYLOAD_REQ) and skip the HPS ring-head publish on completion.
 reg        loop_copy_pending;
 reg        bg_loop_copy;
-reg [7:0]  prom_shadow [0:31];
+// z486: the station PROM as a real one: read-only, the MAC twice per word,
+// then 0x00 and the 0x57 0x57 signature (was a 32-byte array that remote-DMA
+// writes could change; a real DP8390 card's PROM ignores them, as in 86Box)
+reg [47:0] prom_mac;
+function [7:0] prom_byte;
+    input [4:0]  idx;
+    input [47:0] mac;
+    begin
+        if (idx < 5'd12)
+            prom_byte = mac[idx[4:1]*8 +: 8];
+        else if (idx >= 5'd28)
+            prom_byte = 8'h57;
+        else
+            prom_byte = 8'h00;
+    end
+endfunction
 // Port A -- background FSM (RX ring write / TX buffer read)
 reg [12:0]  pmem_addr_a;
 reg [15:0]  pmem_wdata_a;
@@ -646,7 +663,6 @@ task automatic apply_nic_reset;
         bg_rx_status <= 8'h00;
         bg_source_word <= 16'h0000;
         bg_sync_slot <= 6'd0;
-        shadow_valid <= 50'b0;     // force every slot to be written once after reset
         bg_polling_rx_flags <= 1'b0;
         bg_clear_rx_avail <= 1'b0;
         loop_copy_pending <= 1'b0;
@@ -682,38 +698,7 @@ task automatic apply_nic_reset;
         for (i = 0; i < 8; i = i + 1) begin
             mar_registers[i] <= 8'h00;
         end
-        prom_shadow[0] <= DEFAULT_MAC0;
-        prom_shadow[1] <= DEFAULT_MAC0;
-        prom_shadow[2] <= DEFAULT_MAC1;
-        prom_shadow[3] <= DEFAULT_MAC1;
-        prom_shadow[4] <= DEFAULT_MAC2;
-        prom_shadow[5] <= DEFAULT_MAC2;
-        prom_shadow[6] <= DEFAULT_MAC3;
-        prom_shadow[7] <= DEFAULT_MAC3;
-        prom_shadow[8] <= DEFAULT_MAC4;
-        prom_shadow[9] <= DEFAULT_MAC4;
-        prom_shadow[10] <= DEFAULT_MAC5;
-        prom_shadow[11] <= DEFAULT_MAC5;
-        prom_shadow[12] <= 8'h00;
-        prom_shadow[13] <= 8'h00;
-        prom_shadow[14] <= 8'h00;
-        prom_shadow[15] <= 8'h00;
-        prom_shadow[16] <= 8'h00;
-        prom_shadow[17] <= 8'h00;
-        prom_shadow[18] <= 8'h00;
-        prom_shadow[19] <= 8'h00;
-        prom_shadow[20] <= 8'h00;
-        prom_shadow[21] <= 8'h00;
-        prom_shadow[22] <= 8'h00;
-        prom_shadow[23] <= 8'h00;
-        prom_shadow[24] <= 8'h00;
-        prom_shadow[25] <= 8'h00;
-        prom_shadow[26] <= 8'h00;
-        prom_shadow[27] <= 8'h00;
-        prom_shadow[28] <= 8'h57;
-        prom_shadow[29] <= 8'h57;
-        prom_shadow[30] <= 8'h57;
-        prom_shadow[31] <= 8'h57;
+        prom_mac <= {DEFAULT_MAC5, DEFAULT_MAC4, DEFAULT_MAC3, DEFAULT_MAC2, DEFAULT_MAC1, DEFAULT_MAC0};
     end
 endtask
 
@@ -1170,7 +1155,9 @@ wire        hps_signature_valid = (hps_signature_seen == 32'hCAFEBABE);
 // Known gap: a daemon that dies leaving its signature behind still looks alive.
 // Startup clears the window (plan item 4.4), and catching a *stopped* host needs
 // heartbeat-staleness tracking over time -- worth adding when the daemon lands.
-wire        transport_alive = hps_signature_valid && (hps_heartbeat_seen != 32'h00000000);
+// z486: the host side (ne2k_host.sv) is part of the core and always there, so the
+// heartbeat/signature poll is gone and the transport is always alive.
+wire        transport_alive = 1'b1;
 wire [15:0] hps_comm_status_word = build_hps_status_word(
     hps_status_sampled,
     hps_signature_valid,
@@ -1204,8 +1191,8 @@ wire [47:0] mac_host_full = {mac_word_now, mac_from_host[31:0]};
 wire [15:0] bg_rx_length_from_dma = hps_u16_from_dma(eth_dma_rdata);
 wire [4:0]  prom_byte_index = remote_dma_addr[4:0];
 wire [4:0]  prom_word_index = {remote_dma_addr[4:1], 1'b0};
-wire [15:0] prom_read_word = {prom_shadow[prom_word_index], prom_shadow[prom_word_index + 5'd1]};
-wire [7:0]  prom_read_byte = prom_shadow[prom_byte_index];
+wire [15:0] prom_read_word = {prom_byte(prom_word_index, prom_mac), prom_byte(prom_word_index + 5'd1, prom_mac)};
+wire [7:0]  prom_read_byte = prom_byte(prom_byte_index, prom_mac);
 wire [7:0]  bg_rx_page_start_calc =
     sanitize_ring_page(curr_register, pstart_register, pstop_register);
 wire [15:0] bg_rx_dst_offset_calc = ring_page_byte_offset(bg_rx_page_start_calc);
@@ -1247,7 +1234,6 @@ wire [15:0] bg_tx_seq_byte_addr = ETH_SHM_TX_REQUEST_SEQ;
 wire [15:0] bg_tx_complete_seq_byte_addr = ETH_SHM_TX_COMPLETE_SEQ;
 wire [15:0] bg_tx_dst_byte_addr = ETH_SHM_TX_SLOT_DATA + tx_slot_offset + bg_tx_src_offset;
 /* verilator lint_on UNUSEDSIGNAL */
-wire [15:0] bg_sync_wd        = sync_slot_wdata(bg_sync_slot);
 wire [14:0] bg_flags_word_addr = ETH_SHM_CTRL_FLAGS[15:1];
 wire [14:0] bg_status_word_addr = ETH_SHM_CTRL_STATUS[15:1];
 wire [14:0] bg_rx_head_word_addr = bg_rx_head_byte_addr[15:1];
@@ -2225,59 +2211,6 @@ always @(posedge clk) begin
                         bg_poll_counter <= BG_POLL_RELOAD;
                     end
 
-                    BG_SYNC_WORD_WAIT: begin
-                        if (bg_sync_slot == 6'd49) begin
-                            bg_sync_slot <= 6'd0;
-                            shm_sync_enabled <= 1'b0;
-                        end else begin
-                            bg_sync_slot <= bg_sync_slot + 6'd1;
-                        end
-                        bg_state <= BG_IDLE;
-                    end
-
-                    BG_READ_HPS_HB_LO_WAIT: begin
-                        bg_hps_heartbeat_lo <= hps_u16_from_dma(eth_dma_rdata);
-                        bg_state <= BG_READ_HPS_HB_HI_REQ;
-                    end
-
-                    BG_READ_HPS_HB_HI_WAIT: begin
-                        if (hps_status_sampled &&
-                            ({hps_u16_from_dma(eth_dma_rdata), bg_hps_heartbeat_lo} != hps_heartbeat_seen)) begin
-                            hps_heartbeat_change_seen <= 1'b1;
-                        end
-                        hps_heartbeat_seen <= {hps_u16_from_dma(eth_dma_rdata), bg_hps_heartbeat_lo};
-                        hps_status_sampled <= 1'b1;
-                        bg_state <= BG_READ_HPS_SIG_LO_REQ;
-                    end
-
-                    BG_READ_HPS_SIG_LO_WAIT: begin
-                        bg_hps_signature_lo <= hps_u16_from_dma(eth_dma_rdata);
-                        bg_state <= BG_READ_HPS_SIG_HI_REQ;
-                    end
-
-                    BG_READ_HPS_SIG_HI_WAIT: begin
-                        // Latch the signature read result, then issue the status
-                        // write through the dedicated BG_WRITE_STATUS_REQ state.
-                        // Do NOT assert eth_dma_req inline here.  This block runs in
-                        // the same cycle the previous (read) transfer completed, and
-                        // line ~1470 is deasserting eth_dma_req.  Re-asserting it in
-                        // the same cycle keeps eth_dma_req continuously high, so the
-                        // clk_audio mailbox never sees the rising edge it needs to
-                        // flip req_toggle (eth_ddr3_mailbox.v: "if (eth_dma_req &&
-                        // !req_d)") -> the write is silently dropped and the FSM
-                        // deadlocks (ISSP: bg stuck at BG_WRITE_STATUS_WAIT, MBOX
-                        // state=idle, wr_acc=0).  Routing through the _REQ block
-                        // (guarded by !eth_dma_req && !bg_dma_inflight) guarantees
-                        // the same req-low gap every read transaction gets.
-                        hps_signature_seen <= {hps_u16_from_dma(eth_dma_rdata), bg_hps_signature_lo};
-                        bg_state <= BG_WRITE_STATUS_REQ;
-                    end
-
-                    BG_WRITE_STATUS_WAIT: begin
-                        hps_poll_counter <= HPS_POLL_RELOAD;
-                        bg_state <= BG_IDLE;
-                    end
-
                     BG_INIT_HEAD_WAIT: begin
                         // Published. From here the FPGA owns the consumer index
                         // and never adopts it back from the window.
@@ -2309,18 +2242,7 @@ always @(posedge clk) begin
                                 par_registers[3] <= mac_host_full[31:24];
                                 par_registers[4] <= mac_host_full[39:32];
                                 par_registers[5] <= mac_host_full[47:40];
-                                prom_shadow[0]  <= mac_host_full[7:0];
-                                prom_shadow[1]  <= mac_host_full[7:0];
-                                prom_shadow[2]  <= mac_host_full[15:8];
-                                prom_shadow[3]  <= mac_host_full[15:8];
-                                prom_shadow[4]  <= mac_host_full[23:16];
-                                prom_shadow[5]  <= mac_host_full[23:16];
-                                prom_shadow[6]  <= mac_host_full[31:24];
-                                prom_shadow[7]  <= mac_host_full[31:24];
-                                prom_shadow[8]  <= mac_host_full[39:32];
-                                prom_shadow[9]  <= mac_host_full[39:32];
-                                prom_shadow[10] <= mac_host_full[47:40];
-                                prom_shadow[11] <= mac_host_full[47:40];
+                                prom_mac <= mac_host_full;
                             end
                             queue_init_done <= 1'b1;
                             bg_state <= BG_IDLE;
@@ -2386,19 +2308,7 @@ always @(posedge clk) begin
             if (~host_be_hi_n || ~host_be_lo_n) begin
                 if (remote_dma_prom_region) begin
                     data_port_transfer_done <= 1'b1;
-                    if (dcr_word_mode) begin
-                        if (dcr_byte_swap) begin
-                            if (!host_be_hi_n) prom_shadow[{remote_dma_addr[4:1], 1'b0}] <= host_wdata[7:0];
-                            if (!host_be_lo_n) prom_shadow[{remote_dma_addr[4:1], 1'b1}] <= host_wdata[15:8];
-                        end else begin
-                            if (!host_be_hi_n) prom_shadow[{remote_dma_addr[4:1], 1'b0}] <= host_wdata[15:8];
-                            if (!host_be_lo_n) prom_shadow[{remote_dma_addr[4:1], 1'b1}] <= host_wdata[7:0];
-                        end
-                    end else if (!remote_dma_addr[0]) begin
-                        prom_shadow[remote_dma_addr[4:0]] <= host_write_byte;
-                    end else begin
-                        prom_shadow[remote_dma_addr[4:0]] <= host_write_byte;
-                    end
+                    // z486: the PROM is read-only (see prom_mac): the write is taken and dropped
                     data_port_word_mode <= dcr_word_mode;
                     data_port_byte_addr <= remote_dma_addr;
                     // Local PROM write: never stomp the bg's eth_dma (see complete_data_port_transfer).
@@ -2623,8 +2533,6 @@ always @(posedge clk) begin
                                            (tcr_loopback_mode == 2'b00);
                     bg_clear_rx_avail <= 1'b0;
                     bg_state <= BG_READ_FLAGS_REQ;
-                end else if (hps_poll_counter == 8'h00) begin
-                    bg_state <= BG_READ_HPS_HB_LO_REQ;
                 end else if (shm_sync_enabled) begin
                     bg_state <= BG_SYNC_WORD_REQ;
                 end
@@ -3013,91 +2921,18 @@ always @(posedge clk) begin
                 end
 
                 BG_SYNC_WORD_REQ: begin
-                    if (!shadow_valid[bg_sync_slot] || (bg_sync_wd != sync_shadow[bg_sync_slot])) begin
-                        // First time seen, or value changed: write it and record
-                        // the new shadow value.
-                        eth_dma_req <= 1'b1;
-                        eth_dma_write <= 1'b1;
-                        eth_dma_addr <= sync_slot_word_addr(bg_sync_slot);
-                        eth_dma_wdata <= bg_sync_wd;
-                        eth_dma_uds <= 1'b0;
-                        eth_dma_lds <= 1'b0;
-                        bg_dma_inflight <= 1'b1;
-                        sync_shadow[bg_sync_slot] <= bg_sync_wd;
-                        shadow_valid[bg_sync_slot] <= 1'b1;
-                        bg_state <= BG_SYNC_WORD_WAIT;
-                    end else if (bg_sync_slot == 6'd49) begin
-                        // Unchanged and last slot: sync done, no round-trip.
+                    // z486: ne2k_host.sv drops the register-mirror writes (nothing
+                    // reads the mirror), so the pass only walks the slots: every
+                    // slot takes the old "unchanged" path, no mailbox round-trip.
+                    if (bg_sync_slot == 6'd49) begin
                         bg_sync_slot <= 6'd0;
                         shm_sync_enabled <= 1'b0;
                         bg_state <= BG_IDLE;
                     end else begin
-                        // Unchanged: skip to the next slot without a round-trip.
                         bg_sync_slot <= bg_sync_slot + 6'd1;
                     end
                 end
 
-                BG_READ_HPS_HB_LO_REQ: begin
-                    eth_dma_req <= 1'b1;
-                    eth_dma_write <= 1'b0;
-                    eth_dma_addr <= bg_hps_hb_lo_word_addr;
-                    eth_dma_wdata <= 16'h0000;
-                    eth_dma_uds <= 1'b0;
-                    eth_dma_lds <= 1'b0;
-                    bg_dma_inflight <= 1'b1;
-                    bg_state <= BG_READ_HPS_HB_LO_WAIT;
-                end
-
-                BG_READ_HPS_HB_HI_REQ: begin
-                    eth_dma_req <= 1'b1;
-                    eth_dma_write <= 1'b0;
-                    eth_dma_addr <= bg_hps_hb_hi_word_addr;
-                    eth_dma_wdata <= 16'h0000;
-                    eth_dma_uds <= 1'b0;
-                    eth_dma_lds <= 1'b0;
-                    bg_dma_inflight <= 1'b1;
-                    bg_state <= BG_READ_HPS_HB_HI_WAIT;
-                end
-
-                BG_READ_HPS_SIG_LO_REQ: begin
-                    eth_dma_req <= 1'b1;
-                    eth_dma_write <= 1'b0;
-                    eth_dma_addr <= bg_hps_sig_lo_word_addr;
-                    eth_dma_wdata <= 16'h0000;
-                    eth_dma_uds <= 1'b0;
-                    eth_dma_lds <= 1'b0;
-                    bg_dma_inflight <= 1'b1;
-                    bg_state <= BG_READ_HPS_SIG_LO_WAIT;
-                end
-
-                BG_READ_HPS_SIG_HI_REQ: begin
-                    eth_dma_req <= 1'b1;
-                    eth_dma_write <= 1'b0;
-                    eth_dma_addr <= bg_hps_sig_hi_word_addr;
-                    eth_dma_wdata <= 16'h0000;
-                    eth_dma_uds <= 1'b0;
-                    eth_dma_lds <= 1'b0;
-                    bg_dma_inflight <= 1'b1;
-                    bg_state <= BG_READ_HPS_SIG_HI_WAIT;
-                end
-
-                BG_WRITE_STATUS_REQ: begin
-                    eth_dma_req <= 1'b1;
-                    eth_dma_write <= 1'b1;
-                    eth_dma_addr <= bg_status_word_addr;
-                    eth_dma_wdata <= build_hps_status_dma_word(
-                        hps_status_sampled,
-                        hps_signature_valid,
-                        (hps_heartbeat_seen != 32'h00000000),
-                        hps_heartbeat_change_seen,
-                        receiver_active,
-                        tx_request_pending
-                    );
-                    eth_dma_uds <= 1'b0;
-                    eth_dma_lds <= 1'b0;
-                    bg_dma_inflight <= 1'b1;
-                    bg_state <= BG_WRITE_STATUS_WAIT;
-                end
 
                 default: begin
                     bg_state <= BG_IDLE;

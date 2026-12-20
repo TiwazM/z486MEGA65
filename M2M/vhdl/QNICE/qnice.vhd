@@ -27,7 +27,11 @@ generic (
    G_VGA_DX          : natural;                          -- output screen width in pixel
    G_VGA_DY          : natural;                          -- ditto height
    G_FONT_DX         : natural;                          -- character width in pixel
-   G_FONT_DY         : natural                           -- ditto height
+   G_FONT_DY         : natural;                          -- ditto height
+   -- M2M-UPSTREAM unused-paths (z486 for MEGA65, 2026-12-18): false = the 256 bits of general
+   -- purpose flags behind M2M$CFD_ADDR/M2M$CFD_DATA (control_d_o) stay 0 and read back 0, for a
+   -- core and firmware that never use them
+   G_CFD_REGS        : boolean := true
 );
 port (
    -- QNICE MEGA65 hardware interface
@@ -690,7 +694,7 @@ begin
             if cfd_addr_we then
                reg_cfd_addr <= to_integer(unsigned(cpu_data_out(3 downto 0)));
             end if;
-            if cfd_data_we then
+            if cfd_data_we = '1' and G_CFD_REGS then  -- M2M-UPSTREAM unused-paths
                control_d_o(((reg_cfd_addr + 1) * 16) - 1 downto (reg_cfd_addr * 16)) <= cpu_data_out;
             end if;
             if cfm_addr_we then

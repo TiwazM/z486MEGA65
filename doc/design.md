@@ -295,16 +295,16 @@ Part of [z486MEGA65](../README.md). How the core is put together: the plan, then
   HDMI line by the share of its height that lies in a lower half (the height is
   the fraction's step from the line before; an 8-step division at the line's
   start, so the pixels wait 15 clocks). The MEGA65's own rule (an HDMI line
-  fully dark when its centre lies in a lower half, `sl_i` "10") is the menu's
-  "MEGA65 exact": it is uneven wherever a PC line is not a whole number of
-  HDMI lines, which is nearly every mode (400 lines on 720p are 1.8 HDMI
-  lines each). With fewer than two HDMI lines a unit (600 or 768 lines on
+  fully dark when its centre lies in a lower half, `sl_i` "10") is still in
+  `crt_post.vhd` but not in the menu: it is uneven wherever a PC line is not a
+  whole number of HDMI lines, which is nearly every mode (400 lines on 576p are
+  1.44 HDMI lines each). With fewer than two HDMI lines a unit (600 or 768 lines on
   1024, text on 720p) there are no scanlines, as the MEGA65 has none in its
   400-line mode. While the VGA repeats each row (CR09 bit 7 or maximum scan
   line 1: vga.v's `vertical_doublescan`, brought out by
   `tools/z486_sources.py`) the unit is a pair of input lines: 320x200 gets 200
-  scanlines, text and 640x480 one a line. The menu's "CRT" picks off, MEGA65,
-  MEGA65 exact or MEGA65 + mask. 341 LUTs and 3 DSPs out of context; the
+  scanlines, text and 640x480 one a line. The menu's "CRT" picks off, MEGA65
+  or MEGA65 + mask. 341 LUTs and 3 DSPs out of context; the
   version before (CRT colours, a beam profile by brightness, a soft beam,
   phosphor masks and glow, as VGA monitor, TV and Trinitron) took about 1,040
   LUTs and a block RAM tile. The old "Scanlines" (every second output line
@@ -482,7 +482,7 @@ Part of [z486MEGA65](../README.md). How the core is put together: the plan, then
   BIN and cue sheets, checked against its own layout of the disc.
 - Menu: floppy A:, floppy B:, the internal drive (off, sounds, drive A: or
   drive B:), hard disk, CD-ROM, real floppy speed, HDMI mode, filter, CRT
-  (off, MEGA65, MEGA65 exact, MEGA65 + mask), refresh ("60 Hz (HDMI)" or "Original (VGA)"), the joystick's fire 2 (pin 9 or pin 5),
+  (off, MEGA65, MEGA65 + mask), refresh ("60 Hz (HDMI)" or "Original (VGA)"), the joystick's fire 2 (pin 9 or pin 5),
   help, "Reset the PC".
   The internal drive's Sounds is only available with "Real floppy speed" (the
   Megamiga fork's menu-rows rule, config.vhd `OPTM_AVAIL`, served through
@@ -503,8 +503,10 @@ Part of [z486MEGA65](../README.md). How the core is put together: the plan, then
   once the menu opens (`DAN_FLUSH`): the
   menu has no memory before that, and the line read "Hard disk:  Hard
   dis..." (the line's own text taken for the name).
-- HDMI modes: 720p 60 Hz (the PC's 4:3 picture between bars), 480p, 800x600,
-  1024x768, 1280x960 and 1280x1024 at 60 Hz, and "Native resolution": the HDMI output
+- HDMI modes: 720p 60 Hz (the PC's 4:3 picture between bars), 640x480, 480p,
+  576p at 50 Hz (the MEGA65's own PAL mode, 720x576 4:3: the PC's frames shown 50
+  times a second), 800x600, 1024x768, 1280x960 and 1280x1024 at 60 Hz, and
+  "Native resolution": the HDMI output
   follows the PC's own picture size and the monitor does the only scaling
   (M2M-UPSTREAM native, `digital_pipeline.vhd`: ascal's window is the
   picture's size in the middle of the output). `mega65.vhd` measures the
@@ -874,7 +876,7 @@ Part of [z486MEGA65](../README.md). How the core is put together: the plan, then
   handler, which hid it. `tb_gus` checks the voice numbers with 25, 32 and 14
   voices and one IRQ per pass of a looping voice (109 in 10 ms before).
 - NE2000 (`CORE/sv/ne2000_z486.sv`, 2026-11-23, v0.4): georgemog's ao486
-  NE2000 (`CORE/sv/ne2000/`, unchanged, GPL-3; github.com/georgemog/ao486_MiSTer
+  NE2000 (`CORE/sv/ne2000/`, GPL-3; github.com/georgemog/ao486_MiSTer
   branch `ne2000` a3d5953), a model of the RTL8019AS from apolkosnik's Minimig
   Ethernet work, at 300h (32 ports), IRQ 10 (free: the SB16 drives 10 only if
   software moves it there; the GUS is on 11). Out of context it is 3,070 LUTs,
@@ -884,8 +886,12 @@ Part of [z486MEGA65](../README.md). How the core is put together: the plan, then
   service in hardware: it answers the card's mailbox port (`eth_dma_*`: a
   request held until a one-clock ready, 64-bit transfers as four 16-bit RAM
   accesses) from block RAM and moves the frames to and from the MAC on the
-  50 MHz RMII clock. The card needs a signature (CAFEBABEh) and a non-zero
-  heartbeat there or it aborts every transmit (TXE); it takes the station
+  50 MHz RMII clock. On MiSTer the card needs a signature (CAFEBABEh) and a
+  non-zero heartbeat there or it aborts every transmit (TXE); since 2026-12-18
+  (`ne2000_core.v`, marked "z486:") the host here is taken as always there:
+  no heartbeat poll, no register-mirror writes (nothing read them: the host
+  drops them) and a read-only station PROM, as on a real card (remote-DMA
+  writes into it were kept before). The card takes the station
   address from the mailbox only if it is unicast and locally administered
   (eth_dna's 02:...), and the address is read-only there (the card writes its
   register mirror over it). It filters nothing, so the host takes frames to
