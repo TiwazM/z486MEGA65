@@ -504,7 +504,9 @@ DISK_AUTO_NAME  SYSCALL(enter, 1)
 ; the ellipsis, the "%s is replaced" flag in the buffer's last word = 0, as
 ; shell.asm's _HM_SDMOUNTED3..5 do it. In the menu's key loop HANDLE_IO comes
 ; before the Shell's poll of the CSRs (CRTROM_MLST_GET), which then sees the
-; line loaded and draws it with the name. Registers preserved.
+; line loaded and draws it with the name. With the menu closed a name goes in
+; only if the Shell has its line loaded already (CRTROM_MAN_LDF); the others
+; wait for the menu's key loop. Registers preserved.
 DAN_FLUSH       SYSCALL(enter, 1)
                 XOR     R1, R1                  ; R1: the unit
 _DANF_UNIT      MOVE    OPTM_HEAP, R4
@@ -514,7 +516,24 @@ _DANF_UNIT      MOVE    OPTM_HEAP, R4
                 ADD     R1, R2
                 MOVE    @R2, R0                 ; R0: the unit's path (0: none)
                 RBRA    _DANF_NEXT, Z
-                MOVE    0, @R2
+                MOVE    M2M$CSR, R5             ; the menu shown: now (the poll
+                MOVE    @R5, R5                 ; of the CSRs comes next)
+                AND     M2M$CSR_OSM, R5
+                RBRA    _DANF_NOW, !Z
+                MOVE    CRTROM_MAN_LDF, R5      ; closed: now only if the Shell
+                ADD     R1, R5                  ; has the line loaded already;
+                CMP     1, @R5                  ; else the menu's first draw
+                RBRA    _DANF_NEXT, !Z          ; would write the line's "No
+                                                ; Disk" text over the name
+                                                ; (the same heap buffer), and
+                                                ; the poll that then sees the
+                                                ; CSR loaded takes that text
+                                                ; for the name: "CD-ROM:  CD-
+                                                ; ROM:  No..." (a remote mount
+                                                ; into an empty drive while the
+                                                ; menu is closed): pending until
+                                                ; the menu's key loop
+_DANF_NOW       MOVE    0, @R2
                 MOVE    R0, R5                  ; R5: the name = after the last '/'
                 MOVE    R0, R6
 _DAN_BN         CMP     0, @R6
@@ -1293,7 +1312,11 @@ CUSTOM_MSG      XOR     R8, R8
 ;                            CD-ROM), as the menu does; "?" if it is not
 ;                            there or not an image. The CD-ROM's image is
 ;                            opened from its folder (a cue sheet names its
-;                            files relative to it), then back to the root
+;                            files relative to it), then the card is back
+;                            in the folder it was in: the menu's file
+;                            browser resumes there and opens the selected
+;                            name from it (the root here made it FATAL
+;                            "File selected in the browser not found")
 ;   E uuuu                   eject unit u
 ;   K vvvv                   menu keys v (M2M$KEY_* bits, high active) as if
 ;                            newly pressed: KEYB$GETKEY returns them (HELP
@@ -1395,43 +1418,49 @@ _HCIO_MGO       MOVE    0, @R3
                 XOR     R6, R6                  ; R6: 1 = in the image's folder
                 CMP     3, R2                   ; the CD-ROM: from the image's
                 RBRA    _HCIO_MAU, !Z           ; folder, as PREP_START does
-                MOVE    SER_PATH, R4            ; (cdimage.asm opens a cue
-                XOR     R5, R5                  ; sheet's FILEs relative to the
-_HCIO_MSL       CMP     0, @R4                  ; current folder)
-                RBRA    _HCIO_MSE, Z            ; R5: the path's last '/'
-                CMP     0x002F, @R4
-                RBRA    _HCIO_MSN, !Z
-                MOVE    R4, R5
-_HCIO_MSN       ADD     1, R4
+                MOVE    SER_PATH, R0            ; (cdimage.asm opens a cue
+                XOR     R1, R1                  ; sheet's FILEs relative to the
+_HCIO_MSL       CMP     0, @R0                  ; current folder)
+                RBRA    _HCIO_MSE, Z            ; R1: the path's last '/'
+                CMP     0x002F, @R0             ; (not R4/R5: they hold the
+                RBRA    _HCIO_MSN, !Z           ; Shell's device and window,
+                MOVE    R0, R1                  ; which _HCIO_OK puts back)
+_HCIO_MSN       ADD     1, R0
                 RBRA    _HCIO_MSL, 1
-_HCIO_MSE       CMP     0, R5
+_HCIO_MSE       CMP     0, R1
                 RBRA    _HCIO_MAU, Z            ; no folder in it: as it is
+                MOVE    R7, R3                  ; R0, R3: the folder the card
+                ADD     FAT32$DEV_AD_1STCLUS_LO, R3 ; is in (its first cluster,
+                MOVE    @R3++, R0               ; low, then high: _HI follows
+                MOVE    @R3, R3                 ; _LO), put back below
                 MOVE    CD_AUTO_ROOT, R9        ; "/name": the root
-                CMP     SER_PATH, R5
+                CMP     SER_PATH, R1
                 RBRA    _HCIO_MCD, Z
-                MOVE    0, @R5                  ; else the path up to the
+                MOVE    0, @R1                  ; else the path up to the
                 MOVE    SER_PATH, R9            ; '/', for the moment
 _HCIO_MCD       XOR     R10, R10
                 SYSCALL(f32_cd, 1)
-                MOVE    0x002F, @R5             ; the path whole again
+                MOVE    0x002F, @R1             ; the path whole again
                 CMP     0, R9
-                RBRA    _HCIO_ERR, !Z           ; no such folder
-                MOVE    1, R6
+                RBRA    _HCIO_ERR, !Z           ; no such folder (a failed cd
+                MOVE    1, R6                   ; leaves the card's folder)
                 MOVE    R7, R8
-                MOVE    R5, R10                 ; the name after the '/'
+                MOVE    R1, R10                 ; the name after the '/'
                 ADD     1, R10
 _HCIO_MAU       MOVE    R2, R9
                 RSUB    DISK_AUTO, 1            ; as at the start: the menu
-                MOVE    0, R4                   ; line shows its name
+                MOVE    0, R1                   ; line shows its name
                 RBRA    _HCIO_MRT, !C
-                MOVE    1, R4                   ; R4: 1 = mounted
+                MOVE    1, R1                   ; R1: 1 = mounted
 _HCIO_MRT       CMP     0, R6
                 RBRA    _HCIO_MCK, Z
-                MOVE    R7, R8                  ; back to the root
-                MOVE    CD_AUTO_ROOT, R9
-                XOR     R10, R10
-                SYSCALL(f32_cd, 1)
-_HCIO_MCK       CMP     0, R4
+                MOVE    R7, R6                  ; back to the folder it was in,
+                ADD     FAT32$DEV_AD_1STCLUS_LO, R6 ; mounted or not (it was the
+                MOVE    R0, @R6++               ; root: the menu's browser,
+                MOVE    R3, @R6                 ; resumed in its folder, then
+                                                ; opened the selected name in
+                                                ; the root: FATAL 0002)
+_HCIO_MCK       CMP     0, R1
                 RBRA    _HCIO_ERR, Z
                 MOVE    SER_NTAB, R0            ; the name into the unit's own
                 ADD     R2, R0                  ; buffer: DISK_AUTO_NAME keeps
