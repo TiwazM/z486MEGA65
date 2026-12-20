@@ -290,6 +290,33 @@ module tb_ne2000;
         repeat (10) @(posedge clk); reset_n = 1;
         repeat (400) @(posedge clk);       // the card's start-up (it reads the address then)
 
+        // IRQ probes (2026-12-20; Windows 95/98's detection finds no IRQ): a stopped card
+        // with every mask bit set raises none (IMR bit 7 is reserved on a DP8390 and ISR.RST
+        // never interrupts); the classic probe (only RDC enabled, a remote read of 0 bytes)
+        // raises it at once; CONFIG1 (page 3) says IRQ 10 and I/O 300h, as an RTL8019AS
+        // jumpered so reads C0h
+        inb(RESET, v); outb(RESET, v);
+        wait_isr(8'h80, 50, got);
+        outb(CR, 8'h21);                   // page 0, stop
+        outb(ISR, 8'h7F);                  // all but RST (which a write does not clear)
+        outb(IMR, 8'hFF);
+        repeat (20) @(posedge clk);
+        check(!irq, "IRQ probe: a stopped card with IMR = FFh raises no IRQ (ISR.RST is status)");
+        outb(IMR, 8'h40);
+        outb(RBCR0, 0); outb(RBCR1, 0);
+        outb(CR, 8'h0A);                   // remote read, start
+        repeat (20) @(posedge clk);
+        check(irq, "IRQ probe: IMR = 40h and a 0-byte remote read raise the IRQ (RDC)");
+        outb(ISR, 8'hFF);
+        repeat (20) @(posedge clk);
+        check(!irq, "IRQ probe: the IRQ drops when ISR.RDC is cleared");
+        outb(IMR, 8'h00);
+        outb(CR, 8'h21);
+        outb(CR, 8'hE1);                   // page 3
+        inb(16'h304, v);                   // CONFIG1
+        outb(CR, 8'h21);
+        check(v == 8'hC0, $sformatf("CONFIG1 = %02Xh: IRQ 10 (IRQS 100), I/O 300h", v));
+
         init_card(8'h04);                  // accept broadcast
 
         // The PROM: the station address, each byte twice (read by words)

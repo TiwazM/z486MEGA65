@@ -4,7 +4,8 @@
 // 9598b936), licensed under the GNU GPL version 3 (see LICENSE).
 // z486 changes (2026-12-18, marked "z486:"): parts of the HPS-daemon mailbox that ne2k_host.sv
 // never answers are gone (the register-mirror writes, the heartbeat/signature poll and its
-// status write), and the station PROM is read-only.
+// status write), and the station PROM is read-only. 2026-12-20: IMR bit 7 raises no
+// interrupt (ISR.RST is status only, as on a DP8390), and CONFIG1 says IRQ 10.
 // ne2000_core.v -- NE2000 / RTL8019AS device model, bus-agnostic.
 //
 // Extracted in Phase 2 of NE2000_AO486_PLAN.md from the Minimig-AGA
@@ -625,7 +626,9 @@ task automatic apply_nic_reset;
         tcr_register <= 8'h00;
         rcr_register <= 8'h00;
         rtl8019_config0 <= 8'h00;
-        rtl8019_config1 <= 8'h80;
+        // z486: IRQS = 100, IRQ 10, the line ne2000_z486.sv drives (was 80h, IRQ 2/9:
+        // software that reads the RTL8019AS's configuration took the wrong IRQ)
+        rtl8019_config1 <= 8'hC0;
         rtl8019_config2 <= 8'h40;
         rtl8019_config3 <= 8'h40;
         rtl8019_e9346cr <= 8'h00;
@@ -1103,7 +1106,11 @@ wire        is_dport32_access = ((host_addr >= 15'h4440) && (host_addr <= 15'h44
                                 ((host_addr >= 15'h4640) && (host_addr <= 15'h464F));
 wire        remote_dma_prom_region = (remote_dma_addr < 16'h0020);
 wire        remote_dma_pmem_region = (remote_dma_addr >= NE_PMEM_START) && (remote_dma_addr < NE_PMEM_END);
-wire        irq_pending = |(isr_register & imr_register);
+// z486: IMR bit 7 is reserved on a DP8390 and ISR.RST "does not generate an interrupt";
+// with all eight bits a stopped card (RST set) raised the IRQ as soon as a program wrote
+// IMR = FFh (an IRQ probe then sees the line stuck on)
+wire [7:0]  imr_irq = {1'b0, imr_register[6:0]};
+wire        irq_pending = |(isr_register & imr_irq);
 wire [15:0] fpga_owned_flags =
     (tx_request_pending ? ETH_FLAG_TX_REQ : 16'h0000) |
     (irq_pending ? ETH_FLAG_IRQ : 16'h0000) |
@@ -2941,8 +2948,8 @@ always @(posedge clk) begin
             endcase
         end
 
-        if ((|(isr_register & imr_register)) && !irq) dbg_ethirq_cnt <= dbg_ethirq_cnt + 8'd1; // diagnostic: irq rising edges
-        irq <= |(isr_register & imr_register);
+        if (irq_pending && !irq) dbg_ethirq_cnt <= dbg_ethirq_cnt + 8'd1; // diagnostic: irq rising edges
+        irq <= irq_pending;                // z486: without IMR bit 7 (imr_irq)
     end
 end
 
