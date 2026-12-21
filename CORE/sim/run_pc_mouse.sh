@@ -9,3 +9,6 @@ cd "$build"
 rm -rf work
 nvc --std=2008 -a "$root/CORE/vhdl/pc_mouse.vhd" "$root/CORE/sim/tb_pc_mouse_pot.vhd"
 nvc --std=2008 -e tb_pc_mouse_pot -r 2>&1 | grep -E "ok |FAIL|PASS|FAILED" | sed 's/.*Note: [0-9a-z+]*: //'
+# and CORE/sim/tb_pc_mouse_speed.vhd (the menu's "Mouse speed": speed_i)
+nvc --std=2008 -a "$root/CORE/sim/tb_pc_mouse_speed.vhd"
+nvc --std=2008 -e tb_pc_mouse_speed -r 2>&1 | grep -E "ok |FAIL|PASS|FAILED" | sed 's/.*Note: [0-9a-z+]*: //'

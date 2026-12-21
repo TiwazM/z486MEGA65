@@ -391,16 +391,19 @@ constant C_MENU_JOY_COUNT     : natural := 72;  -- the game port counts reads (7
 constant C_MENU_JOY_RAMP      : natural := 77;  -- the axes from the ramp, 0.35 s (76: Digital, the default)
 constant C_MENU_JOY_RAMP_SLOW : natural := 78;  -- the axes from the ramp, 0.7 s
 constant C_MENU_JOY_SNAP      : natural := 80;  -- with a ramp: back to centre at once (default off)
-constant C_MENU_SND_SB        : natural := 86;  -- Sound: the SB16 alone (no MT-32)
-constant C_MENU_SND_MT32      : natural := 87;  -- Sound: the MT-32 alone (88: both, the default)
-constant C_MENU_SB_MIXRST     : natural := 89;  -- momentary: the SB16 mixer to its reset levels
-constant C_MENU_MT32M_CM      : natural := 93;  -- MT-32 model: the CM-32L (92: the MT-32, the default)
-constant C_MENU_MT32O_AUTH    : natural := 98;  -- MT-32 output: the real DAC's bit order (97: clean, the default)
-constant C_MENU_MT32V_FULL    : natural := 102; -- MT-32 volume: full (103: -6 dB, the default)
-constant C_MENU_MT32V_12      : natural := 104; -- MT-32 volume: -12 dB
-constant C_MENU_NET           : natural := 107; -- the NE2000 and the Ethernet port (default off)
-constant C_MENU_W32           : natural := 108; -- the VGA is an ET4000/W32i (default on; CORE/sv/w32)
-constant C_MENU_RESET         : natural := 111; -- momentary: m2m-rom.asm resets through the CSR
+constant C_MENU_MOUSE_15      : natural := 87;  -- Mouse speed: 1.5 times (86: 1, the default)
+constant C_MENU_MOUSE_2       : natural := 88;  -- Mouse speed: 2 times
+constant C_MENU_MOUSE_3       : natural := 89;  -- Mouse speed: 3 times
+constant C_MENU_SND_SB        : natural := 95;  -- Sound: the SB16 alone (no MT-32)
+constant C_MENU_SND_MT32      : natural := 96;  -- Sound: the MT-32 alone (97: both, the default)
+constant C_MENU_SB_MIXRST     : natural := 98;  -- momentary: the SB16 mixer to its reset levels
+constant C_MENU_MT32M_CM      : natural := 102; -- MT-32 model: the CM-32L (101: the MT-32, the default)
+constant C_MENU_MT32O_AUTH    : natural := 107; -- MT-32 output: the real DAC's bit order (106: clean, the default)
+constant C_MENU_MT32V_FULL    : natural := 111; -- MT-32 volume: full (112: -6 dB, the default)
+constant C_MENU_MT32V_12      : natural := 113; -- MT-32 volume: -12 dB
+constant C_MENU_NET           : natural := 116; -- the NE2000 and the Ethernet port (default off)
+constant C_MENU_W32           : natural := 117; -- the VGA is an ET4000/W32i (default on; CORE/sv/w32)
+constant C_MENU_RESET         : natural := 120; -- momentary: m2m-rom.asm resets through the CSR
 
 -- The internal floppy drive as a PC drive writes (fdd_phys.vhd); false: a read-only build
 constant C_FDD_WRITE          : boolean := true;
@@ -684,6 +687,7 @@ signal qnice_min_count        : std_logic_vector(4 downto 0);
 signal main_min_empty         : std_logic;
 signal main_min_dout          : std_logic_vector(23 downto 0);
 signal main_min_take          : std_logic;
+signal main_mouse_speed       : std_logic_vector(1 downto 0);            -- the menu's "Mouse speed"
 signal main_mouse_ext_stb     : std_logic := '0';
 signal main_mouse_ext_dx      : std_logic_vector(7 downto 0) := x"00";
 signal main_mouse_ext_dy      : std_logic_vector(7 downto 0) := x"00";
@@ -1816,6 +1820,12 @@ begin
    main_joy_dirs <= "0000" when main_joy_ramp_on = '1' else main_joy_deb(3 downto 0);
    main_joy_dig  <= '0' & main_joy_b3 & main_joy_b2 & main_joy_deb(4) & main_joy_dirs;
 
+   -- the menu's "Mouse speed": the port's motion times 1, 1.5, 2 or 3
+   main_mouse_speed <= "11" when main_osm_control_i(C_MENU_MOUSE_3)  = '1' else
+                       "10" when main_osm_control_i(C_MENU_MOUSE_2)  = '1' else
+                       "01" when main_osm_control_i(C_MENU_MOUSE_15) = '1' else
+                       "00";
+
    -- A mouse on joystick port 1 as the PC's PS/2 mouse, always there (the BIOS waits for good
    -- for a mouse that does not answer). Not reset with the PC either.
    i_pc_mouse : entity work.pc_mouse
@@ -1838,6 +1848,7 @@ begin
          pin5_i          => main_pot1_y_i,             -- and middle (a mouSTer's activepotlines)
          key_num_i       => main_kb_key_num_i,
          key_pressed_n_i => main_kb_key_pressed_n_i,
+         speed_i         => main_mouse_speed,
          ext_stb_i       => main_mouse_ext_stb,
          ext_dx_i        => main_mouse_ext_dx,
          ext_dy_i        => main_mouse_ext_dy,
