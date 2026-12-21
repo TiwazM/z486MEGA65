@@ -134,8 +134,8 @@ Jackrabbit, TIE Fighter, The 11th Hour (on the W32i, see Known limits), and
 Quake (slowly: 8.1 fps in
 `timedemo demo1` and `demo2`, its CD music playing from a BIN/CUE while it
 loads from the hard disk; 486Quake, a build tuned for 486s, 9 fps).
-On the Roland MT-32: Ultima Underworld 2, Day of the Tentacle and Gabriel
-Knight.
+On the Roland MT-32: Ultima Underworld 2, Day of the Tentacle, Gabriel Knight
+and Wing Commander III.
 Benchmarks: Chris's 3D Benchmark 43.3 (25.9 fps), SpeedSys 4.78 (CPU 24.10,
 linear read 10.4 MB/s), Dr. Hardware's Softstones 10,070, PC Player Benchmark
 13.7 fps, Superscape 49.5 fps.
