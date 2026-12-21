@@ -5,7 +5,7 @@ A port of [z486_MiSTer](https://github.com/nand2mario/z486_MiSTer), nand2mario's
 to the MEGA65 R6.
 
 It runs at 66 MHz, boots DOS, Windows 3.11 to 98, OS/2 Warp 4 and Linux, and
-plays games from the CD era. The current version is **v0.5** (see
+plays games from the CD era. The current version is **v0.6** (see
 [Releases](https://github.com/TiwazM/z486MEGA65/releases)).
 
 ## Features
@@ -86,8 +86,8 @@ plays games from the CD era. The current version is **v0.5** (see
 **Core**
 - Menu on HELP: floppies, internal drive, hard disk, CD-ROM, real floppy
   speed, boot order, HDMI mode, filter, CRT, refresh (HDMI or VGA),
-  joystick, mouse speed, sound cards, network card, ET4000/W32i, reset; settings are saved
-  to the SD card, the hard disk mounted last too
+  joystick, mouse speed, sound cards, network card, ET4000/W32i, reset;
+  settings are saved to the SD card, the hard disk mounted last too
 - `<SD card info>` in the file browser, under each card on the list of the
   cards: each card's bus (native 4-bit, or the slower SPI mode) and its errors
 - Boot order: floppy then hard disk (the default), CD-ROM then hard disk (a
@@ -134,14 +134,14 @@ Jackrabbit, TIE Fighter, The 11th Hour (on the W32i, see Known limits), and
 Quake (slowly: 8.1 fps in
 `timedemo demo1` and `demo2`, its CD music playing from a BIN/CUE while it
 loads from the hard disk; 486Quake, a build tuned for 486s, 9 fps).
+On the Roland MT-32: Ultima Underworld 2, Day of the Tentacle and Gabriel
+Knight.
 Benchmarks: Chris's 3D Benchmark 43.3 (25.9 fps), SpeedSys 4.78 (CPU 24.10,
 linear read 10.4 MB/s), Dr. Hardware's Softstones 10,070, PC Player Benchmark
 13.7 fps, Superscape 49.5 fps.
 
-Ultima Underworld 2 wants its Sound Blaster Pro option with a Pro in
-`BLASTER` (`SET BLASTER=A220 I5 D1 T4` before it starts): with its Sound
-Blaster option it hangs. Wing Commander III runs best without EMM386
-(`HIMEM.SYS` only): with it, a video can hang the game on a black screen.
+Wing Commander III runs best without EMM386 (`HIMEM.SYS` only): with it, a
+video can hang the game on a black screen.
 King's Quest VI's intro movie tears (the lower part of the picture an older
 frame) and judders in the boat scene with the game's own VGA driver: the VGA
 driver from a later Sierra game (the Gabriel Knight demo's), a known fix for
@@ -338,7 +338,8 @@ back to its start levels (master, voice, FM, CD and line at 29 of 31, every
 output switch on), as a program's mixer reset does, without resetting the PC.
 Some games set the mixer and leave it so: Ultima Underworld II sets the voice
 level per sound effect, and the next game's speech or effects then play at
-its last level, quiet or on one side only. A real SB16 keeps such levels over
+its last level, quiet, on one side only or not at all (Day of the Tentacle's
+speech, Wing Commander III's effects). A real SB16 keeps such levels over
 Ctrl+Alt+Del too. The MT-32 is not on that mixer: its level is "MT-32 volume".
 
 "MT-32 model" chooses the module: "MT-32 (v1.07)" (the default), the
@@ -421,14 +422,18 @@ with 02 and stays the same on the same MEGA65.
   came back at 158 KB/s.
 
 - Windows 95: Control Panel, Network, Add, Adapter: "Novell/Anthem",
-  "NE2000 Compatible"; then Add, Protocol, Microsoft, "TCP/IP" (Windows 95
-  doesn't add it by itself), with DHCP. Check the card in Device Manager,
-  Resources: I/O 0300-031F and Interrupt Request 10. Windows may give it no
-  interrupt at all; then "Set Configuration Manually" and set IRQ 10, or
-  DHCP gets no address. Remove what Windows adds along with the card
-  ("Client for Microsoft Networks", NetBEUI, IPX/SPX) and keep only the
-  NE2000 and TCP/IP: with them, Internet Explorer 3 stopped with a fatal
-  exception 0E in IFSMGR.
+  "NE2000 Compatible" (Add New Hardware, letting it search, finds the same
+  card); then Add, Protocol, Microsoft, "TCP/IP" (Windows 95 doesn't add it by
+  itself), with DHCP. Windows never finds the card's interrupt by itself (its
+  detection finds only the I/O, 0300-031F), so set it by hand: in Device
+  Manager, the card, Resources ("Set Configuration Manually" if Windows shows
+  that button), untick "Use automatic settings" and change the Interrupt
+  Request to 10 (without it DHCP gets no address); answer No when Windows asks
+  to shut down and turn off, and restart. Remove what Windows adds along with
+  the card ("Client for Microsoft Networks", "Client for NetWare Networks",
+  NetBEUI, IPX/SPX) and keep only the NE2000 and TCP/IP: with them, Internet
+  Explorer 3 stopped with a fatal exception 0E in IFSMGR, and Windows asks for
+  a network password at every start.
 
 - Windows 98 SE: Add New Hardware, letting it search, finds the "NE2000
   Compatible" and installs TCP/IP with DHCP along with it. If it asks for
@@ -505,11 +510,6 @@ its frames to the network; here the core does that itself.
   25 MHz", "re-insert for native"). Take the card out and put it back in: it
   comes back native at once, also at a DOS prompt with the PC running from it
   (not while it writes).
-- Remote control (`tools/qmon.py mount`): a path the firmware refuses leaves
-  the card in its root folder. If the menu's file browser was last open in
-  another folder, picking a file there then stops the menu with "File selected
-  in the browser not found" (the PC keeps running; a long press on reset, or
-  loading the core again, brings the menu back).
 
 ## Documentation
 
@@ -544,7 +544,8 @@ its frames to the network; here the core does that itself.
   86Box team, GPL version 2 or later), reimplemented.
 - Phoenix42: the function keys with MEGA and Shift, the scaler's read fix,
   remote control over the serial port (`tools/qmon.py`), the chain-4 banks that
-  let OS/2 find 2 MB, and the OS/2 disk analysis behind the disk timing.
+  let OS/2 find 2 MB, the OS/2 disk analysis behind the disk timing, the hard
+  disk's block mode and diagnostic code, and the mouse speed.
 
 ## Licence
 

@@ -337,6 +337,15 @@ recovery +5.42 ns, removal +1.77 ns. The `.cor` flashed with MEGAFLASH starts fr
 `/z486/w32i.rom` renamed on the card and the menu's "ET4000/W32i" still on, the PC comes up with
 the ET4000AX and boots DOS. Released as v0.5.
 
+v0.6 (2026-12-21) is v06ms, a fresh `impl strong` of main b19f9b5: the Roland MT-32 and CM-32L
+in place of the Gravis Ultrasound, the MEGA65 core's CRT look, HDMI 640x480 and 576p, the hard
+disk's block mode (pull requests 10 and 11), the instruction fetch fix behind the Ultima
+Underworld II freeze, "Reset mixer levels", the NE2000's interrupt mask and CONFIG1, and the
+mouse speed (pull request 12). main_clk +0.321 ns (+0.021 at the implementation target),
+hdmi_clk +0.362 ns, qnice_clk +0.305 ns, mt32_clk +1.918 ns, hold +0.053 ns; 105.1K LUTs
+(78.5 %), 94.85 % slices, block RAM 359/364, 87 DSPs; reset release (`tools/reset_check.tcl`)
+recovery +2.94 ns, removal +2.38 ns. Released as v0.6.
+
 ## Builds
 
 The whole core at **64 MHz** with the disks (floppies A: and B:, the IDE hard
