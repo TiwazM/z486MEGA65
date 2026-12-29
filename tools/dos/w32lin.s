@@ -4,6 +4,10 @@
  * 2026-12-11.
  *
  * W32LIN [base]   base = CR30 in hex, 4 MB units (default 10: 64 MB)
+ * W32LIN /V       the BIOS's VESA 2.0 linear framebuffer instead (the firmware's W32_PATCH):
+ *                 4F00h with "VBE2" (version), 4F01h for 101h (attributes bit 7, PhysBasePtr
+ *                 = the base), 4F02h with BX = 4101h; the BIOS must set CR30 and CR36 bit 4
+ *                 itself, W32LIN only reads them
  *
  * Sets VESA mode 101h, moves the window to the base (CR30, CR36 bit 4) and, through the BIOS's
  * block move (INT 15h AH=87h, protected mode without paging):
@@ -30,7 +34,12 @@ _start:
         mov     [segphys], ax
         mov     [segphys + 2], dx
         call    parse_arg
-        mov     al, [base]                      /* the window: base * 4 MB + 64 KB */
+        cmp     byte ptr [vflag], 0
+        je      0f
+        call    vbe2                            /* the BIOS's own linear mode */
+        jnc     5f
+        jmp     9f
+0:      mov     al, [base]                      /* the window: base * 4 MB + 64 KB */
         xor     ah, ah
         shl     ax, 6
         inc     ax
@@ -59,7 +68,7 @@ _start:
         or      ah, 0x10                        /* the linear window on */
         call    crtc_wr
 
-        mov     di, offset bufa
+5:      mov     di, offset bufa
         mov     bl, 0
         call    pattern
         mov     di, offset bufb
@@ -143,7 +152,10 @@ _start:
         call    puthex
         mov     dx, offset s_head2
         call    puts
-        cmp     byte ptr [ok87], 0
+        cmp     byte ptr [vflag], 0
+        je      4f
+        call    vbe2_show
+4:      cmp     byte ptr [ok87], 0
         jne     3f
         mov     dx, offset s_no87
         call    puts
@@ -168,6 +180,105 @@ _start:
         call    show8
 9:      mov     ax, 0x4C00
         int     0x21
+
+/* W32LIN /V: 4F00h ("VBE2" in, "VESA" and the version out), 4F01h for 101h (its attributes and
+ * PhysBasePtr: the base and linhi), CR30/CR36 as they were, 4F02h with BX = 4101h, CR30/CR36 as
+ * the BIOS left them. bufc holds the two blocks. CF (and a message) when something fails. */
+vbe2:
+        mov     word ptr [bufc], 0x4256         /* "VBE2" */
+        mov     word ptr [bufc + 2], 0x3245
+        mov     di, offset bufc
+        mov     ax, 0x4F00
+        int     0x10
+        cmp     ax, 0x004F
+        jne     8f
+        cmp     word ptr [bufc], 0x4556         /* "VESA" */
+        jne     8f
+        mov     ax, [bufc + 4]
+        mov     [vver], ax
+        mov     di, offset bufc + 512
+        mov     cx, 0x101
+        mov     ax, 0x4F01
+        int     0x10
+        cmp     ax, 0x004F
+        jne     8f
+        mov     al, [bufc + 512]
+        mov     [mattr], al
+        mov     ax, [bufc + 512 + 0x28]
+        mov     [physb], ax
+        mov     ax, [bufc + 512 + 0x2A]
+        mov     [physb + 2], ax
+        test    byte ptr [mattr], 0x80
+        jz      7f
+        or      ax, ax
+        jz      7f
+        mov     [linhi], ax                     /* PhysBasePtr + 64 KB */
+        inc     word ptr [linhi]
+        shr     ax, 6                           /* bits 31..22: CR30 */
+        mov     [base], al
+        mov     al, 0x30
+        call    crtc_rd
+        mov     [cr30_old], al
+        mov     al, 0x36
+        call    crtc_rd
+        mov     [cr36_old], al
+        mov     ax, 0x4F02
+        mov     bx, 0x4101
+        int     0x10
+        cmp     ax, 0x004F
+        jne     6f
+        mov     al, 0x30
+        call    crtc_rd
+        mov     [cr30_new], al
+        mov     al, 0x36
+        call    crtc_rd
+        mov     [cr36_new], al
+        clc
+        ret
+6:      mov     dx, offset s_noset
+        jmp     5f
+7:      mov     dx, offset s_nolfb
+        jmp     5f
+8:      mov     dx, offset s_novbe
+5:      call    puts
+        call    vbe2_show
+        stc
+        ret
+
+/* "W32LIN: VESA vvvv, mode 0101 attributes aa, PhysBasePtr pppppppp, after 4F02h 4101h CR30 xx
+ * CR36 yy" */
+vbe2_show:
+        mov     dx, offset s_vver
+        call    puts
+        mov     al, [vver + 1]
+        call    puthex
+        mov     al, [vver]
+        call    puthex
+        mov     dx, offset s_vattr
+        call    puts
+        mov     al, [mattr]
+        call    puthex
+        mov     dx, offset s_vphys
+        call    puts
+        mov     al, [physb + 3]
+        call    puthex
+        mov     al, [physb + 2]
+        call    puthex
+        mov     al, [physb + 1]
+        call    puthex
+        mov     al, [physb]
+        call    puthex
+        mov     dx, offset s_vcrtc
+        call    puts
+        mov     al, [cr30_new]
+        call    puthex
+        mov     dx, offset s_vcr36
+        call    puts
+        mov     al, [cr36_new]
+        call    puthex
+        mov     dx, offset s_close
+        call    puts
+        ret
 
 /* the window + 64 KB -> bufc; CF on an INT 15h error */
 rd_lin:
@@ -323,7 +434,7 @@ hexdig:
         pop     ax
         ret
 
-/* the command line: an optional base in hex */
+/* the command line: an optional base in hex, or /V */
 parse_arg:
         mov     si, 0x81
 1:      lodsb
@@ -331,6 +442,15 @@ parse_arg:
         je      1b
         cmp     al, 0x0D
         je      3f
+        cmp     al, '/'
+        jne     5f
+        lodsb
+        and     al, 0xDF
+        cmp     al, 'V'
+        jne     3f
+        mov     byte ptr [vflag], 1
+        jmp     1b
+5:
         xor     bl, bl
 2:      cmp     al, '0'
         jb      3f
@@ -376,8 +496,22 @@ s_bank:   .ascii "W32LIN: the same bytes in bank 1 at A0000h: $"
 s_fresh:  .ascii "W32LIN: a banked write read through the window: $"
 s_ok:     .ascii "OK\r\n$"
 s_bad:    .ascii "BAD\r\n$"
+s_novbe:  .ascii "W32LIN: no VESA BIOS (4F00h/4F01h)\r\n$"
+s_nolfb:  .ascii "W32LIN: the BIOS offers no linear framebuffer for 0101\r\n$"
+s_noset:  .ascii "W32LIN: the BIOS does not set VESA mode 4101\r\n$"
+s_vver:   .ascii "W32LIN: VESA $"
+s_vattr:  .ascii ", 0101 attributes $"
+s_vphys:  .ascii ", PhysBasePtr $"
+s_vcrtc:  .ascii " (after 4F02h 4101h: CR30 $"
+s_vcr36:  .ascii ", CR36 $"
 
 base:     .byte  0x10
+vflag:    .byte  0
+mattr:    .byte  0
+cr30_new: .byte  0
+cr36_new: .byte  0
+vver:     .word  0
+physb:    .long  0
 linhi:    .word  0
 got1:     .space 8
 got2:     .space 8

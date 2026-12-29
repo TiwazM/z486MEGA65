@@ -52,8 +52,16 @@
 ; code 4) and goes on as for 30h, whose code already treats modes above 30h
 ; (it doubles the CRTC's horizontal timings; with z486's 60 Hz retiming the PC
 ; side then runs at about 30 Hz, the HDMI picture at its own rate). The last
-; byte keeps the sum at 0. tools/w32_bios_patch.py makes W32_S1, W32_S2 and
-; W32_TAB from the file (--check compares, --dis shows the code).
+; byte keeps the sum at 0. It also makes the BIOS VESA 2.0 with a linear
+; framebuffer at 64 MB, where z486's W32i decodes the window (CR30 = 10h):
+; 4F00h says 2.0 and fills the 2.0 fields (C000:7C20), 4F01h gives packed-pixel
+; and direct-colour modes the linear bit and PhysBasePtr 0400_0000h
+; (C000:7C40), and 4F02h takes BX bit 14 and then turns the window on
+; (C000:7C70: CR30 = 10h, CR36 bit 4). Its 4Fxxh dispatcher gets a new table
+; (C000:7CA0) for 4F09h, the VESA 2.0 palette (C000:7CD0), and 4F07h's BL=80h
+; (the display start at the vertical retrace, C000:7CC0), which the BIOS took
+; as "get": Quake's page flips. tools/w32_bios_patch.py makes W32_S1,
+; W32_S2 and W32_TAB from the file (--check compares, --dis shows the code).
 ;
 ; PC_ROM_LOAD calls BPT_CLR, then BPT_ADD with every word it loads; BIOS_PATCH
 ; and W32_PATCH write through BPT_POKE (the includer's: R8 = 4K window, R9 =
@@ -186,11 +194,25 @@ BPT_TAB         .DW     0x01FA, 0x0904, 0xE8FD
                 .DW     0
 
 ; (4K window, word in it, new word) for the W32i's BIOS at C000:0000 (window
-; 0x01E0): C000:7686..768B (the jump to 7C00, two NOPs), C000:76EE (cmp al,al),
-; C000:7C00..7C13 (mode 38h) and the sum byte at C000:7FFF, from
+; 0x01E0): its VESA version (C000:5668), the jumps from 4F00h, 4F01h and 4F02h
+; (C000:5688, 5B4E, 5BD8), 4F02h's mask (C000:5B9F), the 4Fxxh dispatcher's
+; limit and table (C000:560F, 561B), the jump to 7C00 (two NOPs) at
+; C000:7686..768B, C000:76EE (cmp al,al), C000:7C00..7C13 (mode 38h),
+; C000:7C20..7D3A (VESA 2.0) and the sum byte at C000:7FFF, from
 ; tools/w32_bios_patch.py; before it the file's size (32 KB) and sums
 BPT_D_W32I      .DW     0, 0x8000, W32_S1, W32_S2
-W32_TAB         .DW     0x01E3, 0x0B43, 0x77E9
+W32_TAB         .DW     0x01E2, 0x0B07, 0x0A3C
+                .DW     0x01E2, 0x0B0D, 0xA0A4
+                .DW     0x01E2, 0x0B0E, 0x3C7C
+                .DW     0x01E2, 0x0B34, 0x0200
+                .DW     0x01E2, 0x0B44, 0x95E9
+                .DW     0x01E2, 0x0B45, 0xE925
+                .DW     0x01E2, 0x0DA7, 0xEFE9
+                .DW     0x01E2, 0x0DA8, 0xE920
+                .DW     0x01E2, 0x0DCF, 0x3FE4
+                .DW     0x01E2, 0x0DEC, 0x95E9
+                .DW     0x01E2, 0x0DED, 0xE920
+                .DW     0x01E3, 0x0B43, 0x77E9
                 .DW     0x01E3, 0x0B44, 0x9005
                 .DW     0x01E3, 0x0B45, 0xB190
                 .DW     0x01E3, 0x0B77, 0xC03A
@@ -204,5 +226,125 @@ W32_TAB         .DW     0x01E3, 0x0B43, 0x77E9
                 .DW     0x01E3, 0x0E07, 0xD6E9
                 .DW     0x01E3, 0x0E08, 0xE9FA
                 .DW     0x01E3, 0x0E09, 0xFA77
-                .DW     0x01E3, 0x0FFF, 0x8FFF
+                .DW     0x01E3, 0x0E10, 0x00B8
+                .DW     0x01E3, 0x0E11, 0xAB01
+                .DW     0x01E3, 0x0E12, 0x03B9
+                .DW     0x01E3, 0x0E13, 0xB800
+                .DW     0x01E3, 0x0E14, 0x55EA
+                .DW     0x01E3, 0x0E15, 0x8CAB
+                .DW     0x01E3, 0x0E16, 0xABC8
+                .DW     0x01E3, 0x0E17, 0xF7E2
+                .DW     0x01E3, 0x0E18, 0x4FB8
+                .DW     0x01E3, 0x0E19, 0xE900
+                .DW     0x01E3, 0x0E1A, 0x8E15
+                .DW     0x01E3, 0x0E20, 0xF626
+                .DW     0x01E3, 0x0E21, 0x0105
+                .DW     0x01E3, 0x0E22, 0x1C74
+                .DW     0x01E3, 0x0E23, 0x8A26
+                .DW     0x01E3, 0x0E24, 0x1B45
+                .DW     0x01E3, 0x0E25, 0x043C
+                .DW     0x01E3, 0x0E26, 0x0474
+                .DW     0x01E3, 0x0E27, 0x063C
+                .DW     0x01E3, 0x0E28, 0x1075
+                .DW     0x01E3, 0x0E29, 0x8026
+                .DW     0x01E3, 0x0E2A, 0x800D
+                .DW     0x01E3, 0x0E2B, 0xC726
+                .DW     0x01E3, 0x0E2C, 0x2845
+                .DW     0x01E3, 0x0E2D, 0x0000
+                .DW     0x01E3, 0x0E2E, 0xC726
+                .DW     0x01E3, 0x0E2F, 0x2A45
+                .DW     0x01E3, 0x0E30, 0x0400
+                .DW     0x01E3, 0x0E31, 0x4FB8
+                .DW     0x01E3, 0x0E32, 0xE900
+                .DW     0x01E3, 0x0E33, 0x8DE3
+                .DW     0x01E3, 0x0E38, 0xEC8B
+                .DW     0x01E3, 0x0E39, 0x468B
+                .DW     0x01E3, 0x0E3A, 0xF604
+                .DW     0x01E3, 0x0E3B, 0x40C4
+                .DW     0x01E3, 0x0E3C, 0x1874
+                .DW     0x01E3, 0x0E3D, 0xC4F6
+                .DW     0x01E3, 0x0E3E, 0x7401
+                .DW     0x01E3, 0x0E3F, 0xBA13
+                .DW     0x01E3, 0x0E40, 0x03D4
+                .DW     0x01E3, 0x0E41, 0x30B0
+                .DW     0x01E3, 0x0E42, 0x42EE
+                .DW     0x01E3, 0x0E43, 0x10B0
+                .DW     0x01E3, 0x0E44, 0x4AEE
+                .DW     0x01E3, 0x0E45, 0x36B0
+                .DW     0x01E3, 0x0E46, 0x42EE
+                .DW     0x01E3, 0x0E47, 0x0CEC
+                .DW     0x01E3, 0x0E48, 0xEE10
+                .DW     0x01E3, 0x0E49, 0x4FB8
+                .DW     0x01E3, 0x0E4A, 0xE900
+                .DW     0x01E3, 0x0E4B, 0x8DB3
+                .DW     0x01E3, 0x0E50, 0x5674
+                .DW     0x01E3, 0x0E51, 0x5AC1
+                .DW     0x01E3, 0x0E52, 0x5B99
+                .DW     0x01E3, 0x0E53, 0x5BDE
+                .DW     0x01E3, 0x0E54, 0x5C70
+                .DW     0x01E3, 0x0E55, 0x5DD7
+                .DW     0x01E3, 0x0E56, 0x5F2E
+                .DW     0x01E3, 0x0E57, 0x7CC0
+                .DW     0x01E3, 0x0E58, 0x620F
+                .DW     0x01E3, 0x0E59, 0x7CD0
+                .DW     0x01E3, 0x0E60, 0xFB80
+                .DW     0x01E3, 0x0E61, 0x7580
+                .DW     0x01E3, 0x0E62, 0x3202
+                .DW     0x01E3, 0x0E63, 0xE9DB
+                .DW     0x01E3, 0x0E64, 0xE37B
+                .DW     0x01E3, 0x0E68, 0xFB80
+                .DW     0x01E3, 0x0E69, 0x7580
+                .DW     0x01E3, 0x0E6A, 0x5211
+                .DW     0x01E3, 0x0E6B, 0xDABA
+                .DW     0x01E3, 0x0E6C, 0xEC03
+                .DW     0x01E3, 0x0E6D, 0x08A8
+                .DW     0x01E3, 0x0E6E, 0xFB75
+                .DW     0x01E3, 0x0E6F, 0xA8EC
+                .DW     0x01E3, 0x0E70, 0x7408
+                .DW     0x01E3, 0x0E71, 0x5AFB
+                .DW     0x01E3, 0x0E72, 0x0FEB
+                .DW     0x01E3, 0x0E73, 0xDB0A
+                .DW     0x01E3, 0x0E74, 0x0B74
+                .DW     0x01E3, 0x0E75, 0xFB80
+                .DW     0x01E3, 0x0E76, 0x7401
+                .DW     0x01E3, 0x0E77, 0xB828
+                .DW     0x01E3, 0x0E78, 0x014F
+                .DW     0x01E3, 0x0E79, 0x56E9
+                .DW     0x01E3, 0x0E7A, 0x8A8D
+                .DW     0x01E3, 0x0E7B, 0xBAC2
+                .DW     0x01E3, 0x0E7C, 0x03C8
+                .DW     0x01E3, 0x0E7D, 0x42EE
+                .DW     0x01E3, 0x0E7E, 0x13E3
+                .DW     0x01E3, 0x0E7F, 0x8A26
+                .DW     0x01E3, 0x0E80, 0x0245
+                .DW     0x01E3, 0x0E81, 0x26EE
+                .DW     0x01E3, 0x0E82, 0x458A
+                .DW     0x01E3, 0x0E83, 0xEE01
+                .DW     0x01E3, 0x0E84, 0x8A26
+                .DW     0x01E3, 0x0E85, 0xEE05
+                .DW     0x01E3, 0x0E86, 0xC783
+                .DW     0x01E3, 0x0E87, 0xE204
+                .DW     0x01E3, 0x0E88, 0xB8ED
+                .DW     0x01E3, 0x0E89, 0x004F
+                .DW     0x01E3, 0x0E8A, 0x34E9
+                .DW     0x01E3, 0x0E8B, 0x8A8D
+                .DW     0x01E3, 0x0E8C, 0xBAC2
+                .DW     0x01E3, 0x0E8D, 0x03C7
+                .DW     0x01E3, 0x0E8E, 0x42EE
+                .DW     0x01E3, 0x0E8F, 0xE342
+                .DW     0x01E3, 0x0E90, 0xECF0
+                .DW     0x01E3, 0x0E91, 0x8826
+                .DW     0x01E3, 0x0E92, 0x0245
+                .DW     0x01E3, 0x0E93, 0x26EC
+                .DW     0x01E3, 0x0E94, 0x4588
+                .DW     0x01E3, 0x0E95, 0xEC01
+                .DW     0x01E3, 0x0E96, 0x8826
+                .DW     0x01E3, 0x0E97, 0x2605
+                .DW     0x01E3, 0x0E98, 0x45C6
+                .DW     0x01E3, 0x0E99, 0x0003
+                .DW     0x01E3, 0x0E9A, 0xC783
+                .DW     0x01E3, 0x0E9B, 0xE204
+                .DW     0x01E3, 0x0E9C, 0xEBE8
+                .DW     0x01E3, 0x0E9D, 0xFFD6
+                .DW     0x01E3, 0x0FFF, 0x17FF
                 .DW     0

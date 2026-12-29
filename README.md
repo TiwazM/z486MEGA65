@@ -27,7 +27,8 @@ plays games from the CD era. The current version is **v0.6** (see
   correctly
 - With its BIOS on the SD card, a Tseng ET4000/W32i (rev B, 2 MB, ICS5301
   GENDAC) instead of the ET4000AX: the same modes, plus its hardware cursor
-  (no flickering mouse pointer), its accelerator and its linear window.
+  (no flickering mouse pointer), its accelerator and its linear window, which
+  its BIOS (as the firmware patches it) offers as VESA 2.0 linear modes.
   Windows 95, Windows 98 and OS/2 drive it with their own W32 drivers (see
   [Getting started](#getting-started))
 - HDMI out at 720p, 640x480, 480p, 576p (50 Hz), 800x600, 1024x768, 1280x960 (4:3), 1280x1024 (5:4),
@@ -150,6 +151,9 @@ DOS Quake (and 486Quake) calibrates the joystick on port 2 as it starts,
 after "Playing registered version.", with its prompts on a console that isn't
 on screen yet, so it seems to hang. Set "Joystick: Off" in the menu (HELP)
 and Quake starts straight away: no `-nojoy` needed.
+On the W32i, Quake's console (`vid_describemodes`, `vid_mode`) offers the VESA
+modes through its linear framebuffer: 640x400 and 640x480, and the larger ones
+with `quake -mem 16` (640x480 tried).
 Windows 3.11 runs at up to 1024x768 in 256 colours with Microsoft's generic
 "Super VGA 256 colors" driver (`SVGA.EXE` from the Windows Driver Library,
 through the ET4000 BIOS's VESA calls); pick the mode in Windows Setup
@@ -198,7 +202,9 @@ ET4000AX with `boot1.rom`, as before (the menu line can stay on: it only
 counts when the file is there). A change counts from the core's next start
 (power the MEGA65 off and on, or load the core again). The firmware patches
 the file as it loads it, so its 1024x768 High Color modes (VESA 116h and 117h)
-work.
+work, and it becomes VESA 2.0: its 256-colour, High Color and True Color modes
+get a linear framebuffer at 64 MB, and it gains the palette call and page flips
+at the vertical retrace that VESA 2.0 programs such as Quake use.
 
 For an empty hard disk, make a 2 GB file of zeros and copy it to the card as
 `/z486/hdd.img`. On Windows, in PowerShell:
@@ -468,8 +474,8 @@ its frames to the network; here the core does that itself.
   `GROOVIE2.INI` and the game runs; in 16-bit colour set `interlacedVideo YES`
   too, or the sound crackles while the CPU copies the frames.
 - Linux's VESA framebuffer (`vga=791` and the like) stops with "undefined mode
-  number" on the ET4000AX, whose BIOS offers no linear modes. Not tried with
-  the W32i.
+  number" on the ET4000AX, whose BIOS offers no linear modes. The W32i's BIOS
+  offers them (VESA 2.0): not tried yet.
 - OS/2's display drivers for the W32i: its "Tseng Laboratories ET4000/W32,
   /W32i, /W32p" driver runs the desktop with the W32i's hardware pointer and
   accelerator (640x480 and 1024x768 in 256 colours tried; the 65536 and 16.7

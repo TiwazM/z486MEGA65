@@ -13,6 +13,30 @@ VESA 116h and 117h (1024x768 at 32K and 64K colours) and turns both down:
     for 30h; that code already treats modes above 30h (it keeps the clock and doubles the
     CRTC's horizontal timings, CR3F's 9th bits included). With z486's 60 Hz retiming the PC
     side then runs at about 30 Hz (twice the pixels a line at the main clock's limit).
+VESA 2.0 with a linear framebuffer: the BIOS is VESA 1.2 (4F01h leaves the mode attributes'
+bit 7 and PhysBasePtr at 0, 4F02h takes BX bit 14 as part of the mode number and fails), so
+Linux's VESA framebuffer and VESA 2.0 programs find no linear mode. z486's W32i decodes the
+linear window at CR30 << 22 from 64 MB (w32_top.sv LIN_MIN, the R6's RAM ends there):
+
+  - 4F00h reports version 2.0 ("VESA" 00 02 at C000:5668) and, from C000:5688, fills the
+    VESA 2.0 fields after the total memory (OEM software revision 1.0, the vendor, product
+    and revision pointers all at its "Tseng Labs ET4000" string): code at C000:7C20.
+  - 4F01h's exit (C000:5B4E) goes through C000:7C40: a supported mode of memory model 4
+    (packed pixel) or 6 (direct colour) gets bit 7 (a linear framebuffer) and PhysBasePtr
+    0400_0000h (64 MB, where UniVBE put the window on the W32i).
+  - 4F02h masks BX with 3FFFh instead of 7FFFh (C000:5B9F), so bit 14 asks for a mode it
+    knows; after a mode set (C000:5BD8) the code at C000:7C70 looks at the caller's BX (in the
+    INT 10h frame: dx, cx, bx on top) and, for a VESA mode (100h-1FFh) with bit 14, sets CR30
+    = 10h (64 MB) and CR36 bit 4 (the linear window on). Every mode set writes CR36 without
+    bit 4 (6Bh), so a mode without bit 14 runs without it.
+  - The 4Fxxh dispatcher (C000:560E) takes 4F00h-4F09h from a new table at C000:7CA0 (its own
+    at C000:55FC ends at 4F08h): 4F07h goes through C000:7CC0, which takes BL=80h (set the
+    display start at the vertical retrace, VESA 2.0; Quake's page flips) as 00h, whose set
+    already waits for the retrace (the BIOS took 80h as "get"); 4F09h (the palette, VESA 2.0)
+    is new at C000:7CD0: BL=00h/80h set and 01h get CX entries from DX (blue, green, red, 0
+    each) through the DAC's ports, 02h/03h (a secondary palette) fail. Quake: "Unable to load
+    VESA palette" without it.
+
   - The last byte keeps the byte sum at 0.
 
   tools/w32_bios_patch.py ROM            the sums and W32_TAB for bios_patch.asm
@@ -62,18 +86,177 @@ def cave():
     return bytes(c)
 
 
+EXIT = 0x0A4B                           # the INT 10h exit: pop dx, cx, bx, bp, es, di, si, ds
+OEM_STR = 0x55EA                        # "Tseng Labs ET4000", 0
+VER_AT = 0x5668                         # the VESA version in 4F00h's block
+INFO_AT = 0x5688                        # 4F00h: mov ax,4Fh; jmp 0A4B (after the total memory)
+MODE_AT = 0x5B4E                        # 4F01h: the same, its exit
+MASK_AT = 0x5B9D                        # 4F02h: and ah,7Fh
+SETOK_AT = 0x5BD8                       # 4F02h: the same, after a mode set
+EXIT_OLD = {INFO_AT: "B84F00 E9BDB3", MODE_AT: "B84F00 E9F7AE", SETOK_AT: "B84F00 E96DAE"}
+VBE_INFO = 0x7C20
+VBE_MODE = 0x7C40
+VBE_SET = 0x7C70
+DISP_AT = 0x560E                        # the 4Fxxh dispatcher: cmp al,9; jae; ... jmp cs:[si+55FCh]
+DISP_OLD = "3C09730B32E48BF003F62EFFA4FC55"
+TAB_OLD = 0x55FC                        # its table: 4F00h-4F08h
+VBE_TAB = 0x7CA0                        # the new table: 4F00h-4F09h
+VBE_DISP = 0x7CC0                       # 4F07h with BL=80h
+VBE_PAL = 0x7CD0                        # 4F09h
+
+
+class Code:
+    """a little x86 assembler: bytes, labels, short jumps and near jumps"""
+    def __init__(self, at):
+        self.at, self.b, self.lab, self.fix = at, bytearray(), {}, []
+
+    def __call__(self, hexbytes):
+        self.b += bytes.fromhex(hexbytes)
+        return self
+
+    def label(self, name):
+        self.lab[name] = len(self.b)
+        return self
+
+    def jcc(self, op, name):                            # op = the one-byte opcode
+        self.b += bytes([op, 0])
+        self.fix.append((len(self.b) - 1, name))
+        return self
+
+    def jmp(self, target):                              # E9 to an absolute offset
+        self.b += b"\xE9" + rel16(self.at + len(self.b), 3, target)
+        return self
+
+    def done(self):
+        for pos, name in self.fix:
+            d = self.lab[name] - (pos + 1)
+            assert -128 <= d <= 127
+            self.b[pos] = d & 0xFF
+        return bytes(self.b)
+
+
+def vbe_info():
+    c = Code(VBE_INFO)                                  # ES:DI = the block's offset 14h
+    c("B80001")("AB")                                   # OemSoftwareRev 1.0
+    c("B90300").label("p")                              # three pointers:
+    c.b += b"\xB8" + struct.pack("<H", OEM_STR)         # mov ax,55EAh
+    c("AB")("8CC8")("AB")                               # stosw; mov ax,cs; stosw
+    c.jcc(0xE2, "p")                                    # loop
+    c("B84F00").jmp(EXIT)
+    return c.done()
+
+
+def vbe_mode():
+    c = Code(VBE_MODE)                                  # ES:DI = the ModeInfoBlock
+    c("26F60501").jcc(0x74, "x")                        # test byte es:[di],1; jz (not supported)
+    c("268A451B")                                       # mov al,es:[di+1Bh] (memory model)
+    c("3C04").jcc(0x74, "lfb")                          # packed pixel
+    c("3C06").jcc(0x75, "x")                            # direct colour
+    c.label("lfb")
+    c("26800D80")                                       # or byte es:[di],80h
+    c("26C745280000")                                   # PhysBasePtr low word 0
+    c("26C7452A0004")                                   # high word 0400h (64 MB)
+    c.label("x")
+    c("B84F00").jmp(EXIT)
+    return c.done()
+
+
+def vbe_set():
+    c = Code(VBE_SET)
+    c("8BEC")("8B4604")                                 # mov bp,sp; mov ax,[bp+4] (the BX)
+    c("F6C440").jcc(0x74, "x")                          # bit 14: linear
+    c("F6C401").jcc(0x74, "x")                          # a VESA mode, 100h-1FFh
+    c("BAD403")                                         # mov dx,3D4h
+    c("B030")("EE")("42")("B010")("EE")("4A")           # CR30 = 10h (64 MB)
+    c("B036")("EE")("42")("EC")("0C10")("EE")           # CR36 |= 10h
+    c.label("x")
+    c("B84F00").jmp(EXIT)
+    return c.done()
+
+
+def vbe_table(rom):
+    old = struct.unpack_from("<9H", rom, TAB_OLD)
+    assert old[7] == 0x6045                             # 4F07h
+    return struct.pack("<10H", *old[:7], VBE_DISP, old[8], VBE_PAL)
+
+
+def vbe_disp():
+    c = Code(VBE_DISP)                                  # 4F07h: BL=80h = 00h (its set waits
+    c("80FB80").jcc(0x75, "x")                          # for the retrace already)
+    c("32DB")                                           # xor bl,bl (the frame keeps the BX)
+    c.label("x")
+    return c.jmp(0x6045).done()
+
+
+def vbe_pal():
+    c = Code(VBE_PAL)                                   # 4F09h: CX entries from DX, ES:DI
+    c("80FB80").jcc(0x75, "n")                          # BL=80h: at the vertical retrace
+    c("52")("BADA03")                                   # push dx; mov dx,3DAh
+    c.label("w1")("EC")("A808").jcc(0x75, "w1")         # wait while in the retrace
+    c.label("w2")("EC")("A808").jcc(0x74, "w2")         # wait for the next one
+    c("5A").jcc(0xEB, "set")                            # pop dx
+    c.label("n")("0ADB").jcc(0x74, "set")               # BL=00h: set
+    c("80FB01").jcc(0x74, "get")                        # BL=01h: get
+    c("B84F01").jmp(EXIT)                               # 02h/03h (secondary palette): failed
+    c.label("set")
+    c("8AC2")("BAC803")("EE")("42")                     # DAC write index = DL, DX = 3C9h
+    c.jcc(0xE3, "ok")                                   # jcxz
+    c.label("s")
+    c("268A4502")("EE")                                 # red   (entries: blue, green, red, 0)
+    c("268A4501")("EE")                                 # green
+    c("268A05")("EE")                                   # blue
+    c("83C704").jcc(0xE2, "s")                          # add di,4; loop
+    c.label("ok")("B84F00").jmp(EXIT)
+    c.label("get")
+    c("8AC2")("BAC703")("EE")("42")("42")               # DAC read index = DL, DX = 3C9h
+    c.jcc(0xE3, "ok")
+    c.label("g")
+    c("EC")("26884502")                                 # red
+    c("EC")("26884501")                                 # green
+    c("EC")("268805")                                   # blue
+    c("26C6450300")                                     # alignment 0
+    c("83C704").jcc(0xE2, "g")
+    c.jcc(0xEB, "ok")
+    return c.done()
+
+
+def parts(rom):
+    """(offset, old bytes or None for filler, new bytes) for everything W32_PATCH writes"""
+    p = [(STUB_AT, STUB_OLD, STUB_NEW),
+         (JUMP_AT, JUMP_OLD, b"\xE9" + rel16(JUMP_AT, 3, CAVE_AT) + b"\x90\x90"),
+         (CAVE_AT, None, cave()),
+         (VER_AT, bytes.fromhex("0201"), bytes.fromhex("0002")),
+         (MASK_AT, bytes.fromhex("80E47F"), bytes.fromhex("80E43F"))]
+    for at, cave_at in ((INFO_AT, VBE_INFO), (MODE_AT, VBE_MODE), (SETOK_AT, VBE_SET)):
+        p.append((at, bytes.fromhex(EXIT_OLD[at])[:3], b"\xE9" + rel16(at, 3, cave_at)))
+    p += [(VBE_INFO, None, vbe_info()), (VBE_MODE, None, vbe_mode()), (VBE_SET, None, vbe_set())]
+    new_disp = bytearray.fromhex(DISP_OLD)
+    new_disp[1] = 0x0A                                  # cmp al,0Ah
+    new_disp[-2:] = struct.pack("<H", VBE_TAB)          # jmp cs:[si+7CA0h]
+    p += [(DISP_AT, bytes.fromhex(DISP_OLD), bytes(new_disp)),
+          (VBE_TAB, None, vbe_table(rom)), (VBE_DISP, None, vbe_disp()), (VBE_PAL, None, vbe_pal())]
+    return p
+
+
 def patched(rom):
     if len(rom) != SIZE or rom[:2] != b"\x55\xAA" or sum(rom) & 0xFF:
         raise SystemExit("not a 32 KB option ROM with a zero sum")
-    if rom[STUB_AT:STUB_AT + 2] != STUB_OLD or rom[JUMP_AT:JUMP_AT + 5] != JUMP_OLD:
-        raise SystemExit("not the AXIS W32i BIOS this patch is for")
-    c = cave()
-    if any(b != 0xFF for b in rom[CAVE_AT:CAVE_AT + len(c)]):
-        raise SystemExit("C000:%04X is not filler" % CAVE_AT)
+    for at, old in EXIT_OLD.items():
+        if rom[at:at + 6] != bytes.fromhex(old):
+            raise SystemExit("not the AXIS W32i BIOS this patch is for (C000:%04X)" % at)
     new = bytearray(rom)
-    new[STUB_AT:STUB_AT + 2] = STUB_NEW
-    new[JUMP_AT:JUMP_AT + 5] = b"\xE9" + rel16(JUMP_AT, 3, CAVE_AT) + b"\x90\x90"
-    new[CAVE_AT:CAVE_AT + len(c)] = c
+    ends = []
+    for at, old, b in parts(rom):
+        if old is None:
+            if any(x != 0xFF for x in rom[at:at + len(b)]):
+                raise SystemExit("C000:%04X is not filler" % at)
+        elif rom[at:at + len(old)] != old:
+            raise SystemExit("not the AXIS W32i BIOS this patch is for (C000:%04X)" % at)
+        new[at:at + len(b)] = b
+        ends.append((at, at + len(b)))
+    ends.sort()
+    for (a0, a1), (b0, b1) in zip(ends, ends[1:]):
+        assert a1 <= b0, "patches overlap at C000:%04X" % b0
     new[-1] = (new[-1] - sum(new)) & 0xFF
     return bytes(new)
 
@@ -125,7 +308,10 @@ def main():
     if "--dis" in args:
         import capstone
         md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
-        for a, b in ((0x7635, 0x7698), (CAVE_AT, CAVE_AT + len(cave()))):
+        print("C000:5664  \"VESA\", version %02X%02Xh\n" % (new[VER_AT + 1], new[VER_AT]))
+        spans = [(0x7635, 0x7698)]
+        spans += [(at, at + len(b)) for at, old, b in parts(rom) if at not in (JUMP_AT, VER_AT, VBE_TAB)]
+        for a, b in spans:
             for i in md.disasm(new[a:b], a):
                 print("C000:%04X  %-6s %s" % (i.address, i.mnemonic, i.op_str))
             print()
