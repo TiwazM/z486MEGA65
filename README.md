@@ -163,8 +163,10 @@ TinyCore and its CorePlus image: add `rootfstype=ramfs` to the boot line. Its
 default root filesystem may use only half of the 64 MB, and CorePlus's
 extensions run out of memory in it.
 Damn Small Linux installed onto the hard disk: pick the plain "DSL" entry in its
-boot menu. Its "fb" entries need a linear framebuffer (see Known limits). Its X
-(Xvesa) offers the VESA modes, up to 800x600 in True Color.
+boot menu. Its X (Xvesa) offers the VESA modes, up to 800x600 in True Color. Its
+"fb" entries need a linear framebuffer: on the W32i they work (fb1024x768
+tried: Linux's VESA framebuffer at 1024x768 in High Color, the desktop on top
+of it); on the ET4000AX they stop (see Known limits).
 
 ## Getting started
 
@@ -474,8 +476,8 @@ its frames to the network; here the core does that itself.
   `GROOVIE2.INI` and the game runs; in 16-bit colour set `interlacedVideo YES`
   too, or the sound crackles while the CPU copies the frames.
 - Linux's VESA framebuffer (`vga=791` and the like) stops with "undefined mode
-  number" on the ET4000AX, whose BIOS offers no linear modes. The W32i's BIOS
-  offers them (VESA 2.0): not tried yet.
+  number" on the ET4000AX, whose BIOS offers no linear modes. Use the W32i,
+  whose BIOS offers them (VESA 2.0).
 - OS/2's display drivers for the W32i: its "Tseng Laboratories ET4000/W32,
   /W32i, /W32p" driver runs the desktop with the W32i's hardware pointer and
   accelerator (640x480 and 1024x768 in 256 colours tried; the 65536 and 16.7
