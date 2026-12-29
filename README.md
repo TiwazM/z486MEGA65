@@ -469,12 +469,11 @@ its frames to the network; here the core does that itself.
   mouse is moving: load the mouse driver again (`ctmouse`).
 - The internal drive only reads and formats 512-byte sectors (no
   copy-protected disks).
-- The Eleventh Hour (SciTech's UniVBE built in) gets no linear framebuffer
-  from UniVBE, on the ET4000AX or the W32i, and then draws through UniVBE's
-  virtual buffer. With the game's `hardwarebuffer YES` that ends in a black
-  screen while the sound plays. On the W32i, set `hardwarebuffer NO` in its
-  `GROOVIE2.INI` and the game runs; in 16-bit colour set `interlacedVideo YES`
-  too, or the sound crackles while the CPU copies the frames.
+- The Eleventh Hour (SciTech's UniVBE built in) wants a linear framebuffer: on
+  the W32i it uses the BIOS's (VESA 2.0, with its protected mode interface) and
+  starts in High Color from its CD's `GO`. On the ET4000AX UniVBE gives it none,
+  and it draws through UniVBE's virtual buffer, which with the game's
+  `hardwarebuffer YES` ends in a black screen while the sound plays.
 - Linux's VESA framebuffer (`vga=791` and the like) stops with "undefined mode
   number" on the ET4000AX, whose BIOS offers no linear modes. Use the W32i,
   whose BIOS offers them (VESA 2.0).

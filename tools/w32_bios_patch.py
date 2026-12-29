@@ -36,6 +36,12 @@ linear window at CR30 << 22 from 64 MB (w32_top.sv LIN_MIN, the R6's RAM ends th
     is new at C000:7CD0: BL=00h/80h set and 01h get CX entries from DX (blue, green, red, 0
     each) through the DAC's ports, 02h/03h (a secondary palette) fail. Quake: "Unable to load
     VESA palette" without it.
+  - 4F0Ah (VESA 2.0's protected mode interface) is new at C000:7D40: ES:DI = C000:7D60, the
+    table (offsets of the 32-bit code for 4F05h, 4F07h and 4F09h, and the ports it uses) and
+    its code, CX bytes, which programs copy and call; tools/w32_pmi.asm is its source (nasm -f
+    bin). The bank switch follows the BIOS's 4F05h (C000:5DEA), the display start takes the
+    CRTC address (bytes / 4) in DX:CX as VESA 2.0 says. The Eleventh Hour jumped to address 0
+    without it.
 
   - The last byte keeps the byte sum at 0.
 
@@ -103,6 +109,17 @@ TAB_OLD = 0x55FC                        # its table: 4F00h-4F08h
 VBE_TAB = 0x7CA0                        # the new table: 4F00h-4F09h
 VBE_DISP = 0x7CC0                       # 4F07h with BL=80h
 VBE_PAL = 0x7CD0                        # 4F09h
+VBE_PMI = 0x7D40                        # 4F0Ah: ES:DI and CX into the INT 10h frame
+PMI_TAB = 0x7D60                        # its table and 32-bit code (tools/w32_pmi.asm, nasm)
+PMI = bytes.fromhex(
+    "1A006700AA000800CB03CD03C803C903D403D503DA03FFFFFFFF84FF75445251"
+    "88D1BACD030000EC88C584DB751780E5F088C8240F08E8EEB2CBEC24F0C0E904"
+    "08C8EEEB1680E50F88C8C0E00408E8EEB2CBEC240F80E1F008C8EE595A66B84F"
+    "00C366B84F01C352515388D7F6C380740FBADA030000ECA80875FBECA80874FB"
+    "BAD4030000B00DEE4288C8EE4AB00CEE4288E8EE4AB033EE42EC24F080E70F08"
+    "F8EE5B595A66B84F00C3F6C37F7542525157F6C380741152BADA030000ECA808"
+    "75FBECA80874FB5A88D0BAC8030000EE420FB7C9E313268A4702EE268A4701EE"
+    "268A07EE83C704E2ED5F595A66B84F00C366B84F01C3")
 
 
 class Code:
@@ -177,7 +194,7 @@ def vbe_set():
 def vbe_table(rom):
     old = struct.unpack_from("<9H", rom, TAB_OLD)
     assert old[7] == 0x6045                             # 4F07h
-    return struct.pack("<10H", *old[:7], VBE_DISP, old[8], VBE_PAL)
+    return struct.pack("<11H", *old[:7], VBE_DISP, old[8], VBE_PAL, VBE_PMI)
 
 
 def vbe_disp():
@@ -220,6 +237,18 @@ def vbe_pal():
     return c.done()
 
 
+def vbe_pmi():
+    c = Code(VBE_PMI)                                   # 4F0Ah, BL=00h: the table
+    c("0ADB").jcc(0x75, "f")                            # or bl,bl; jnz
+    c("8BEC")                                           # mov bp,sp (the frame: dx cx bx bp es di)
+    c.b += b"\xC7\x46\x02" + struct.pack("<H", len(PMI))   # [bp+2] = CX: its length
+    c("8C4E08")                                         # [bp+8] = ES: cs
+    c.b += b"\xC7\x46\x0A" + struct.pack("<H", PMI_TAB)   # [bp+10] = DI
+    c("B84F00").jmp(EXIT)
+    c.label("f")("B84F01").jmp(EXIT)
+    return c.done()
+
+
 def parts(rom):
     """(offset, old bytes or None for filler, new bytes) for everything W32_PATCH writes"""
     p = [(STUB_AT, STUB_OLD, STUB_NEW),
@@ -231,10 +260,11 @@ def parts(rom):
         p.append((at, bytes.fromhex(EXIT_OLD[at])[:3], b"\xE9" + rel16(at, 3, cave_at)))
     p += [(VBE_INFO, None, vbe_info()), (VBE_MODE, None, vbe_mode()), (VBE_SET, None, vbe_set())]
     new_disp = bytearray.fromhex(DISP_OLD)
-    new_disp[1] = 0x0A                                  # cmp al,0Ah
+    new_disp[1] = 0x0B                                  # cmp al,0Bh
     new_disp[-2:] = struct.pack("<H", VBE_TAB)          # jmp cs:[si+7CA0h]
     p += [(DISP_AT, bytes.fromhex(DISP_OLD), bytes(new_disp)),
-          (VBE_TAB, None, vbe_table(rom)), (VBE_DISP, None, vbe_disp()), (VBE_PAL, None, vbe_pal())]
+          (VBE_TAB, None, vbe_table(rom)), (VBE_DISP, None, vbe_disp()), (VBE_PAL, None, vbe_pal()),
+          (VBE_PMI, None, vbe_pmi()), (PMI_TAB, None, PMI)]
     return p
 
 
@@ -310,11 +340,18 @@ def main():
         md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
         print("C000:5664  \"VESA\", version %02X%02Xh\n" % (new[VER_AT + 1], new[VER_AT]))
         spans = [(0x7635, 0x7698)]
-        spans += [(at, at + len(b)) for at, old, b in parts(rom) if at not in (JUMP_AT, VER_AT, VBE_TAB)]
+        spans += [(at, at + len(b)) for at, old, b in parts(rom)
+                  if at not in (JUMP_AT, VER_AT, VBE_TAB, PMI_TAB)]
         for a, b in spans:
             for i in md.disasm(new[a:b], a):
                 print("C000:%04X  %-6s %s" % (i.address, i.mnemonic, i.op_str))
             print()
+        print("C000:%04X  4F0Ah's table: %s, ports %s" % (PMI_TAB, ", ".join(
+            "%04Xh" % x for x in struct.unpack_from("<4H", PMI)), ", ".join(
+            "%Xh" % x for x in struct.unpack_from("<8H", PMI, 8))))
+        md32 = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+        for i in md32.disasm(PMI[0x1A:], 0x1A):
+            print("  +%04X  %-6s %s" % (i.address, i.mnemonic, i.op_str))
         return 0
     print("W32_S1          .EQU    0x%04X" % s[0])
     print("W32_S2          .EQU    0x%04X" % s[1])
