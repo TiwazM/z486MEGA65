@@ -18,6 +18,15 @@
 #                             2 s); on/off switches it (on empties it first)
 #   qmon.py l1 on|off         z486's L1 caches (every access uncached while off; after on,
 #                             reset the PC: their lines may be stale)
+#   qmon.py wc [on|off]       the framebuffer's write combining (main_memory.sv, z486_sources.py;
+#                             C_DEV_PC_CTL 0x0059 bit 8; on after the core loads): off sends
+#                             every store to HyperRAM on its own again, for comparing
+#   qmon.py rb [on|off]       the framebuffer's read buffer (main_memory.sv, z486_sources.py;
+#                             C_DEV_PC_CTL 0x0059 bit 9; on after the core loads): off reads
+#                             every dword from HyperRAM on its own again, for comparing
+#   qmon.py vram [secs]       the CPU's reads of the framebuffer per second over secs seconds
+#                             (default 2), how many the read buffer answered, its bursts
+#                             (C_DEV_PC_CTL 0x005A..5D, a 16 ms snapshot)
 #   qmon.py fast [MASK|all|none]  z486's fast paths off one by one (debug, z486.sv
 #                             fast_off_sel, C_DEV_PC_CTL 0x0059): MASK in hex, a set bit turns
 #                             that path off (taken at the CPU's next pipeline flush); no
@@ -394,7 +403,8 @@ def fast(arg):
     pc_dev()
     if arg:
         m = {"all": 0xFF, "none": 0}.get(arg.lower())
-        poke(0x8059, (int(arg, 16) if m is None else m) & 0xFF)
+        keep = (dump(0x8059, 0x8059)[0] or 0) & 0x300          # bits 8, 9: wc, rb
+        poke(0x8059, ((int(arg, 16) if m is None else m) & 0xFF) | keep)
         time.sleep(0.05)
     v = dump(0x8059, 0x8059)[0]
     if v is None:
@@ -1138,6 +1148,43 @@ elif args and args[0] == "l1" and len(args) > 1 and args[1] in ("on", "off"):
     print("L1 caches %s, L2 cache %s" % ("on" if v & 2 else "off", "on" if v & 1 else "off"))
 elif args and args[0] == "fast":
     fast(args[1] if len(args) > 1 else "")
+elif args and args[0] == "wc":
+    pc_dev()
+    if len(args) > 1 and args[1] in ("on", "off"):
+        v = dump(0x8059, 0x8059)[0] or 0
+        poke(0x8059, (v & 0x2FF) | (0x100 if args[1] == "off" else 0))
+        time.sleep(0.05)
+    v = dump(0x8059, 0x8059)[0]
+    print("no answer" if v is None else "framebuffer write combining: %s" %
+          ("off (every store on its own)" if v & 0x100 else "on"))
+elif args and args[0] == "rb":
+    pc_dev()
+    if len(args) > 1 and args[1] in ("on", "off"):
+        v = dump(0x8059, 0x8059)[0] or 0
+        poke(0x8059, (v & 0x1FF) | (0x200 if args[1] == "off" else 0))
+        time.sleep(0.05)
+    v = dump(0x8059, 0x8059)[0]
+    print("no answer" if v is None else "framebuffer read buffer: %s" %
+          ("off (every read on its own)" if v & 0x200 else "on"))
+elif args and args[0] == "vram":
+    pc_dev()
+    secs = float(args[1]) if len(args) > 1 else 2.0
+    def vram_cnt():
+        w = dump(0x805A, 0x805D)
+        if w is None or None in w:
+            sys.exit("no answer from the firmware")
+        return (w[1] << 16 | w[0], w[3] << 16 | w[2], time.time())
+    r0, f0, t0 = vram_cnt()
+    time.sleep(secs)
+    r1, f1, t1 = vram_cnt()
+    dt = t1 - t0
+    rd, fl = (r1 - r0) % (1 << 32), (f1 - f0) % (1 << 32)
+    v = dump(0x8059, 0x8059)[0] or 0
+    print("framebuffer reads by the CPU: %.0f a second (%d in %.1f s); read buffer %s: "
+          "%.0f bursts a second, %s" %
+          (rd / dt, rd, dt, "off" if v & 0x200 else "on", fl / dt,
+           "%.0f %% of the reads from the buffer" % (100.0 * (rd - fl) / rd)
+           if rd and not v & 0x200 else "no reads" if not rd else "each read on its own"))
 elif args[:2] == ["disks", "clear"]:
     disks_clear()
 elif args[:2] == ["disks", "watch"]:

@@ -4,6 +4,9 @@
 // ignored there), banks 0..3 stay in the plane RAM, the SVGA modes keep all six bank bits.
 // W32_ON = 1: the W32i card (z486_sources.py W32_PATCHES): 2 MB, so bank bit 5 is ignored in
 // the SVGA modes as well, and CR30's linear window reaches the same DDR3 words as the banks.
+// wc_off = 1: the framebuffer's write combining (z486_sources.py WC_PATCHES) off, every store as
+// before; rb_off = 1: its read buffer (RB_PATCHES) off, every read as before;
+// CORE/sim/tb_main_memory_wc.sv tests both.
 // Run: CORE/sim/run_main_memory_svga.sh
 `timescale 1ns / 1ps
 
@@ -25,6 +28,10 @@ module tb_main_memory_svga #(parameter ENABLE_SHARED_MAILBOX = 0, parameter W32_
     logic cpu_valid = 0;
     logic cpu_write = 0;
     logic [1:0] ram_size = 0;
+    logic wc_off = 1'b1;     // the original path, store by store (tb_main_memory_wc.sv tests the combining)
+    logic rb_off = 1'b1;     // the original path, read by read (tb_main_memory_wc.sv tests the read buffer)
+    logic rb_inval = 1'b0;
+    logic dbg_fb_rd, dbg_rb_fill;
     logic [31:0] mem_addr;
     logic [31:0] mem_din;
     logic [31:0] mem_dout = 0;

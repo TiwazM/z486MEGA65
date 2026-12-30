@@ -501,6 +501,16 @@ signal qnice_sdram_ps_target  : std_logic_vector(15 downto 0) := (others => '0')
 signal qnice_l2_on            : std_logic_vector(1 downto 0) := "11";  -- 0: the L2 (guest_l2.sv), 1: z486's L1
 signal qnice_fast_off         : std_logic_vector(7 downto 0) := x"00"; -- z486's fast paths off, one per bit
 signal main_fast_off          : std_logic_vector(7 downto 0);
+signal qnice_wc_off           : std_logic_vector(0 downto 0) := "0"; -- framebuffer stores one by one (main_memory.sv)
+signal main_wc_off            : std_logic_vector(0 downto 0);
+signal qnice_rb_off           : std_logic_vector(0 downto 0) := "0"; -- framebuffer reads one by one (main_memory.sv)
+signal main_rb_off            : std_logic_vector(0 downto 0);
+signal main_fb_rd             : std_logic;                      -- a CPU read of the framebuffer (a clock)
+signal main_rb_fill           : std_logic;                      -- a read-buffer burst (a clock)
+signal main_vram_rd_cnt       : unsigned(31 downto 0) := (others => '0');
+signal main_vram_fill_cnt     : unsigned(31 downto 0) := (others => '0');
+signal main_dbg_vram          : std_logic_vector(63 downto 0) := (others => '0');
+signal qnice_dbg_vram         : std_logic_vector(63 downto 0);
 signal main_l2_on             : std_logic_vector(1 downto 0);
 signal qnice_hr_gap           : std_logic_vector(7 downto 0) := x"1D";  -- pc_mgmt's hr_gap_i (C_DEV_PC_CTL 0x0053)
 signal main_hr_gap            : std_logic_vector(7 downto 0);
@@ -951,6 +961,10 @@ component z486_mega65 is
       l2_enable          : in    std_logic;
       cache_off          : in    std_logic;
       fast_off_sel       : in    std_logic_vector(7 downto 0);
+      wc_off             : in    std_logic;
+      rb_off             : in    std_logic;
+      dbg_fb_rd          : out   std_logic;
+      dbg_rb_fill        : out   std_logic;
       sb_take_starved    : in    std_logic;
       sb_mixer_reset     : in    std_logic;
       l2_hits            : out   std_logic_vector(31 downto 0);
@@ -1445,6 +1459,10 @@ begin
          l2_enable          => main_l2_on(0),
          cache_off          => not main_l2_on(1),
          fast_off_sel       => main_fast_off,
+         wc_off             => main_wc_off(0),
+         rb_off             => main_rb_off(0),
+         dbg_fb_rd          => main_fb_rd,
+         dbg_rb_fill        => main_rb_fill,
          sb_take_starved    => not main_iot_arm(10),
          sb_mixer_reset     => main_sb_mixrst,
          l2_hits            => main_l2_hits,
@@ -1944,8 +1962,16 @@ begin
          if main_dbg_log_wr = '1' then
             main_dbg_log_cnt <= main_dbg_log_cnt + 1;
          end if;
+         -- the CPU's reads of the framebuffer and the read buffer's bursts (main_memory.sv)
+         if main_fb_rd = '1' then
+            main_vram_rd_cnt <= main_vram_rd_cnt + 1;
+         end if;
+         if main_rb_fill = '1' then
+            main_vram_fill_cnt <= main_vram_fill_cnt + 1;
+         end if;
          if main_dbg_tick = 0 then
             main_dbg_snap_cnt <= main_dbg_snap_cnt + 1;
+            main_dbg_vram <= std_logic_vector(main_vram_fill_cnt) & std_logic_vector(main_vram_rd_cnt);
             main_dbg_snap <= main_dbg_io_wr & main_dbg_io_rd & "0000" & main_dbg_sb_req & main_joy_dig &
                              main_l2_on &
                              main_l2_misses & main_l2_hits &
@@ -2528,6 +2554,39 @@ begin
          dst_data_o => main_fast_off
       ); -- i_cdc_fast_off
 
+   -- write combining off (debug, main_memory.sv): quasi-static; the buffer still empties
+   i_cdc_wc_off : entity work.cdc_stable
+      generic map (
+         G_DATA_SIZE => 1
+      )
+      port map (
+         src_data_i => qnice_wc_off,
+         dst_clk_i  => main_clk,
+         dst_data_o => main_wc_off
+      ); -- i_cdc_wc_off
+
+   -- the read buffer off (debug, main_memory.sv): quasi-static
+   i_cdc_rb_off : entity work.cdc_stable
+      generic map (
+         G_DATA_SIZE => 1
+      )
+      port map (
+         src_data_i => qnice_rb_off,
+         dst_clk_i  => main_clk,
+         dst_data_o => main_rb_off
+      ); -- i_cdc_rb_off
+
+   -- the framebuffer read counters, a snapshot every 2^20 clocks (p_main_dbg)
+   i_cdc_dbg_vram : entity work.cdc_stable
+      generic map (
+         G_DATA_SIZE => 64
+      )
+      port map (
+         src_data_i => main_dbg_vram,
+         dst_clk_i  => qnice_clk_i,
+         dst_data_o => qnice_dbg_vram
+      ); -- i_cdc_dbg_vram
+
    -- the least time before a read sector's interrupt (pc_mgmt.vhd's hr_gap_i, issue 7)
    i_cdc_hr_gap : entity work.cdc_stable
       generic map (
@@ -2887,7 +2946,14 @@ begin
    --                qmon.py fast): 0 hardwired recipes (takes 3 with it), 1 port B's dead slot,
    --                2 branch-target lines and RET prediction, 3 VIPT direct loads, 4 VIPT RMW,
    --                5 microcode reads through the probe, 6 direct stores, 7 paging's prefetch
-   --                translation; 0 after QNICE's reset (every path on)
+   --                translation; 0 after QNICE's reset (every path on); bit 8 = write
+   --                combining off (debug, main_memory.sv via z486_sources.py, qmon.py wc): every
+   --                framebuffer store to HyperRAM on its own as before, 0 after QNICE's reset;
+   --                bit 9 = the read buffer off (debug, the same, qmon.py rb): every
+   --                framebuffer read on its own as before, 0 after QNICE's reset
+   --    0x005A..5D  read: the CPU's reads of the framebuffer (lo, hi) and the read buffer's
+   --                32-byte bursts (lo, hi), mod 2^32, as of the last debug snapshot (16 ms;
+   --                qmon.py vram)
    --    0x0010..17  read: the debug snapshot (p_main_dbg): status (bits 2..0 boot stage, 3 BIOS
    --                copied, 4/5 VGA BIOS signature checked/bad, 6 first instruction, 7 CPU PE,
    --                8 SDRAM busy, 9 PC in reset), POST count:code, CS, EIP low, EIP high,
@@ -2947,6 +3013,8 @@ begin
                qnice_l2_on <= qnice_dev_data_i(1 downto 0);
             elsif qnice_dev_addr_i = x"0000059" then
                qnice_fast_off <= qnice_dev_data_i(7 downto 0);
+               qnice_wc_off   <= qnice_dev_data_i(8 downto 8);
+               qnice_rb_off   <= qnice_dev_data_i(9 downto 9);
             elsif qnice_dev_addr_i = x"0000004" then
                qnice_iot_arm(9 downto 0) <= '0' & qnice_dev_data_i(0) &
                                             std_logic_vector(unsigned(qnice_iot_arm(7 downto 0)) + 1);
@@ -3007,6 +3075,8 @@ begin
             qnice_mt32_sfx      <= '0';
             qnice_l2_on         <= "11";
             qnice_fast_off      <= x"00";
+            qnice_wc_off        <= "0";
+            qnice_rb_off        <= "0";
             qnice_hr_gap        <= x"1D";
          end if;
       end if;
@@ -3075,7 +3145,11 @@ begin
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000056", x"000" & "0" & qnice_mt32_sfx & qnice_mt32_cm & qnice_mt32_ok);
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000057", qnice_mt32_diag(15 downto 0));
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000058", qnice_mt32_diag(31 downto 16));
-      put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000059", x"00" & qnice_fast_off);
+      put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000059", "000000" & qnice_rb_off & qnice_wc_off & qnice_fast_off);
+      for k in 0 to 3 loop                     -- the framebuffer read counters (p_main_dbg)
+         put(v_ctl and qnice_dev_addr_i(27 downto 0) = std_logic_vector(to_unsigned(16#5A# + k, 28)),
+             qnice_dbg_vram(16 * k + 15 downto 16 * k));
+      end loop;
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000054", qnice_dbg_w32(15 downto 0));
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000055", qnice_dbg_w32(31 downto 16));
       put(v_ctl and qnice_dev_addr_i(27 downto 12) = x"0001", "0000" & qnice_dbg_log_q);

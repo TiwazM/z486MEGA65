@@ -1354,6 +1354,292 @@ FAST_SEL_PATCHES = {
 for _rel, _patches in FAST_SEL_PATCHES.items():
     PATCHES.setdefault(_rel, []).extend(_patches)
 
+# Write combining for the SVGA framebuffer (2026-12-29). Every CPU store to it was one HyperRAM
+# write of its own: 4 bytes in a 64-bit word, 4 words to HyperRAM, 14-18 clocks of its 100 MHz
+# (command, latency, data, recovery: hyperram_ctrl.vhd), about 25 MB/s whatever the CPU does,
+# and the scaler goes first. Stores through the linear window and the packed (chain-4) banks
+# now collect in a 32-byte buffer (4 words of 64 bits, a byte enable each), accepted in one
+# clock, and leave it as one burst of the words they touched: when a store goes to another 32
+# bytes, before any other access to the video memory, the VGA window, the W32i's MMU region
+# (so a blit starts after the stores before it) or the mailbox, and 15 clocks after the last
+# store. A later store to the same byte wins, as in memory. Planar stores (the VGA's latches and
+# write modes) and the mailbox's go as before. wc_off (debug, C_DEV_PC_CTL 0x0059 bit 8,
+# qmon.py wc) sends every store on its own again. Benches: CORE/sim/run_main_memory_wc.sh
+# (byte for byte against a model, with the W32i's arbiter), CORE/sim/run_hr_wc.sh (the
+# HyperRAM path's rate).
+WC_PATCHES = {
+    "z486_MiSTer/src/memory/main_memory.sv": [
+        ("    input      [1:0]  ram_size,         // 0/1/2/3 = 16/32/64/128MB",
+         "    input      [1:0]  ram_size,         // 0/1/2/3 = 16/32/64/128MB\n"
+         "    input             wc_off,           // MEGA65 debug: framebuffer stores one by one (z486_sources.py)"),
+        ("localparam W32_WAIT = 8;   // MEGA65 W32i: an MMU region access in w32_acl.sv",
+         "localparam W32_WAIT = 8;   // MEGA65 W32i: an MMU region access in w32_acl.sv\n"
+         "localparam WC_FLUSH = 9;   // MEGA65: the write-combining buffer as one burst (z486_sources.py)\n"
+         "\n"
+         "// MEGA65 write combining (z486_sources.py): framebuffer stores per 32 bytes, 4 words of 64\n"
+         "// bits with a byte enable each; wc_blk is the block's byte address bits 21..5 in the 4 MB\n"
+         "// framebuffer (DDR3 0x3F800000)\n"
+         "reg         wc_valid;\n"
+         "reg  [16:0] wc_blk;\n"
+         "reg [255:0] wc_data;\n"
+         "reg  [31:0] wc_be;\n"
+         "reg   [3:0] wc_idle;           // clocks since the last store into it\n"
+         "reg   [1:0] wc_pos;            // the word the burst sends now\n"
+         "reg   [1:0] wc_last;\n"
+         "reg   [2:0] wc_cnt;            // the burst's length\n"
+         "wire  [3:0] wc_used  = {|wc_be[31:24], |wc_be[23:16], |wc_be[15:8], |wc_be[7:0]};\n"
+         "wire  [1:0] wc_first = wc_used[0] ? 2'd0 : wc_used[1] ? 2'd1 : wc_used[2] ? 2'd2 : 2'd3;\n"
+         "wire  [1:0] wc_lastw = wc_used[3] ? 2'd3 : wc_used[2] ? 2'd2 : wc_used[1] ? 2'd1 : 2'd0;\n"
+         "integer     wc_b;"),
+        ("assign fb_ddram_we       = (state == FB_WRITE);",
+         "assign fb_ddram_we       = (state == FB_WRITE) || (state == WC_FLUSH);   // MEGA65 write combining"),
+        ("assign fb_ddram_burstcnt = 8'd1;",
+         "assign fb_ddram_burstcnt = (state == WC_FLUSH) ? {5'd0, wc_cnt} : 8'd1;   // MEGA65 write combining"),
+        ("wire [5:0] vga_fb_wr_bank = vga_c4_hi ? {1'b0, vga_wr_seg[4:0]} : vga_wr_seg;",
+         "wire [5:0] vga_fb_wr_bank = vga_c4_hi ? {1'b0, vga_wr_seg[4:0]} : vga_wr_seg;\n"
+         "// MEGA65 write combining (z486_sources.py): a store that goes into the buffer, its byte\n"
+         "// address in the framebuffer (as FB_WRITE's below) and its byte enables in the 64-bit word\n"
+         "wire        wc_comb  = !wc_off && cpu_write && !shared_rgn && !w32_mmu_rgn &&\n"
+         "                       (lfb_rgn || (vga_rgn && vga_fb_use && vga_chain4));\n"
+         "// (written out: a function of module signals in a continuous assignment would only follow\n"
+         "// its arguments in simulation)\n"
+         "wire [31:0] wc_byte  = lfb_rgn ? (32'h3F80_0000 | {10'b0, cpu_addr[21] & ~w32_on, cpu_addr[20:0]}) :\n"
+         "                                 (32'h3F80_0000 | {10'b0, vga_fb_wr_bank[5] & ~w32_on,\n"
+         "                                                   vga_fb_wr_bank[4:0], cpu_addr[15:0]});\n"
+         "wire [16:0] wc_tag   = wc_byte[21:5];\n"
+         "wire  [1:0] wc_slot  = wc_byte[4:3];\n"
+         "wire  [7:0] wc_bmask = cpu_addr[2] ? {cpu_be, 4'b0} : {4'b0, cpu_be};"),
+        ("        w32m_req <= 0;   // MEGA65 W32i\n    end else begin",
+         "        w32m_req <= 0;   // MEGA65 W32i\n"
+         "        wc_valid <= 0;   // MEGA65 write combining\n"
+         "        wc_be <= 32'd0;\n"
+         "        wc_idle <= 4'd0;\n"
+         "    end else begin"),
+        ("                fb_shared <= 0;\n                if (cpu_valid && shared_rgn) begin",
+         "                fb_shared <= 0;\n"
+         "                if (wc_valid && !(&wc_idle)) wc_idle <= wc_idle + 4'd1;   // MEGA65 write combining\n"
+         "                if (vga_accepted) begin\n"
+         "                    // MEGA65 write combining: cpu_ready is up for the store just taken into\n"
+         "                    // the buffer, which the CPU still shows in this clock\n"
+         "                end else if (cpu_valid && wc_comb && (!wc_valid || wc_tag == wc_blk)) begin\n"
+         "                    // MEGA65 write combining: into the buffer, taken in this clock\n"
+         "                    vga_accepted <= 1;\n"
+         "                    wc_valid <= 1;\n"
+         "                    wc_blk <= wc_tag;\n"
+         "                    wc_idle <= 4'd0;\n"
+         "                    for (wc_b = 0; wc_b < 32; wc_b = wc_b + 1)\n"
+         "                        if (wc_slot == wc_b / 8 && wc_bmask[wc_b % 8]) begin\n"
+         "                            wc_data[wc_b * 8 +: 8] <= cpu_din[(wc_b % 4) * 8 +: 8];\n"
+         "                            wc_be[wc_b] <= 1'b1;\n"
+         "                        end\n"
+         "                end else if (wc_valid && ((cpu_valid && (vga_rgn || lfb_rgn || w32_mmu_rgn ||\n"
+         "                                                        shared_rgn)) || &wc_idle)) begin\n"
+         "                    // MEGA65 write combining: the buffer goes first, the words it holds from\n"
+         "                    // the first to the last as one burst; the access waits for it\n"
+         "                    state <= WC_FLUSH;\n"
+         "                    vga_busy <= 1;\n"
+         "                    fb_ddram_addr <= 29'h07F0_0000 | {10'd0, wc_blk, wc_first};\n"
+         "                    fb_ddram_din  <= wc_data[wc_first * 64 +: 64];\n"
+         "                    fb_ddram_be   <= wc_be[wc_first * 8 +: 8];\n"
+         "                    wc_pos  <= wc_first;\n"
+         "                    wc_last <= wc_lastw;\n"
+         "                    wc_cnt  <= {1'b0, wc_lastw} - {1'b0, wc_first} + 3'd1;\n"
+         "                end else if (cpu_valid && shared_rgn) begin"),
+        ("            W32_WAIT: begin   // MEGA65 W32i",
+         "            WC_FLUSH:   // MEGA65 write combining: a word of the burst each time the port takes one\n"
+         "                if (!fb_ddram_busy) begin\n"
+         "                    if (wc_pos == wc_last) begin\n"
+         "                        wc_valid <= 0;\n"
+         "                        wc_be <= 32'd0;\n"
+         "                        wc_idle <= 4'd0;\n"
+         "                        state <= IDLE;\n"
+         "                        vga_busy <= 0;\n"
+         "                    end else begin\n"
+         "                        wc_pos <= wc_pos + 2'd1;\n"
+         "                        fb_ddram_din <= wc_data[(wc_pos + 2'd1) * 64 +: 64];\n"
+         "                        fb_ddram_be  <= wc_be[(wc_pos + 2'd1) * 8 +: 8];\n"
+         "                    end\n"
+         "                end\n"
+         "            W32_WAIT: begin   // MEGA65 W32i"),
+    ],
+    "z486_MiSTer/src/system.sv": [
+        ("\tinput   [7:0] fast_off_sel,   // MEGA65 debug: z486's fast paths one by one (z486.sv)",
+         "\tinput   [7:0] fast_off_sel,   // MEGA65 debug: z486's fast paths one by one (z486.sv)\n"
+         "\tinput         wc_off,         // MEGA65 debug: framebuffer stores one by one (main_memory.sv)"),
+        ("    .ram_size          (ram_size),",
+         "    .ram_size          (ram_size),\n"
+         "    .wc_off            (wc_off),            // MEGA65 write combining (z486_sources.py)"),
+    ],
+}
+for _rel, _patches in WC_PATCHES.items():
+    PATCHES.setdefault(_rel, []).extend(_patches)
+
+# A read buffer for the SVGA framebuffer (2026-12-29), write combining's other half. Every CPU
+# read of it was one HyperRAM read of its own, about 40 clocks (W32SPD: 6.6 MB/s in dwords, 1.67
+# in bytes). The packed reads (the linear window, the chain-4 banks; one dword, not an
+# instruction fetch's burst) now fetch the 32 bytes around them as one burst of 4 words and
+# answer the next reads in that block from it, a clock after taking them. Coherence: a store
+# that goes into the write-combining buffer goes into the read buffer too when it holds the
+# block; any other store to the framebuffer (planar, wc_off, the mailbox) empties it, and so
+# does every write of the W32i's accelerator (its MMU region and blits: rb_inval, system.sv). A
+# read of a block the write-combining buffer has bytes of empties that first; a read of another
+# block does not. HyperRAM holds 2 MB, so the tag leaves out byte address bit 21 (the ET4000AX's
+# bank bit 5 folds onto the same memory in mega65.vhd). rb_off (debug, C_DEV_PC_CTL 0x0059 bit
+# 9, qmon.py rb) reads every dword on its own again; dbg_fb_rd (a clock per CPU read of video
+# memory) and dbg_rb_fill (per burst) feed mega65.vhd's counters (qmon.py vram). Bench:
+# CORE/sim/run_main_memory_wc.sh.
+RB_PATCHES = {
+    "z486_MiSTer/src/memory/main_memory.sv": [
+        ("    input             wc_off,           // MEGA65 debug: framebuffer stores one by one (z486_sources.py)",
+         "    input             wc_off,           // MEGA65 debug: framebuffer stores one by one (z486_sources.py)\n"
+         "    input             rb_off,           // MEGA65 debug: framebuffer reads one by one (z486_sources.py)\n"
+         "    input             rb_inval,         // MEGA65: the W32i's accelerator wrote the framebuffer\n"
+         "    output reg        dbg_fb_rd,        // MEGA65 debug: a CPU read of the framebuffer (a clock)\n"
+         "    output reg        dbg_rb_fill,      // MEGA65 debug: a read-buffer burst (a clock)"),
+        ("localparam WC_FLUSH = 9;   // MEGA65: the write-combining buffer as one burst (z486_sources.py)\n",
+         "localparam WC_FLUSH = 9;   // MEGA65: the write-combining buffer as one burst (z486_sources.py)\n"
+         "localparam RB_FILL = 10;   // MEGA65 read buffer: its burst asked for (z486_sources.py)\n"
+         "localparam RB_WAIT = 11;   // MEGA65 read buffer: its 4 words coming\n"
+         "localparam RB_HIT = 12;    // MEGA65 read buffer: a dword from it answered\n"),
+        ("integer     wc_b;",
+         "integer     wc_b;\n"
+         "\n"
+         "// MEGA65 read buffer (z486_sources.py): the 32 bytes the last framebuffer read fetched;\n"
+         "// rb_tag is their byte address bits 20..5 (HyperRAM has 2 MB: bit 21 folds onto it)\n"
+         "reg         rb_valid;\n"
+         "reg  [15:0] rb_tag;\n"
+         "reg [255:0] rb_data;\n"
+         "reg   [1:0] rb_cnt;            // the word of the burst that comes next\n"
+         "reg   [2:0] rb_want;           // the dword the read asked for"),
+        ("assign fb_ddram_rd       = (state == FB_READ);",
+         "assign fb_ddram_rd       = (state == FB_READ) || (state == RB_FILL);   // MEGA65 read buffer"),
+        ("assign fb_ddram_burstcnt = (state == WC_FLUSH) ? {5'd0, wc_cnt} : 8'd1;   // MEGA65 write combining",
+         "assign fb_ddram_burstcnt = (state == WC_FLUSH) ? {5'd0, wc_cnt} :   // MEGA65 write combining\n"
+         "                           (state == RB_FILL)  ? 8'd4 : 8'd1;       // MEGA65 read buffer"),
+        ("wire  [7:0] wc_bmask = cpu_addr[2] ? {cpu_be, 4'b0} : {4'b0, cpu_be};",
+         "wire  [7:0] wc_bmask = cpu_addr[2] ? {cpu_be, 4'b0} : {4'b0, cpu_be};\n"
+         "// MEGA65 read buffer (z486_sources.py): a read it serves (write combining's packed regions,\n"
+         "// a single dword: not an instruction fetch's burst), its byte address (as FB_READ's below),\n"
+         "// whether it holds the block, whether the write-combining buffer has bytes of it\n"
+         "wire        rb_rd    = !rb_off && cpu_valid && !cpu_write && (cpu_burstcount <= 8'd1) &&\n"
+         "                       !shared_rgn && !w32_mmu_rgn &&\n"
+         "                       (lfb_rgn || (vga_rgn && vga_fb_use && vga_chain4));\n"
+         "wire [31:0] rb_byte  = lfb_rgn ? (32'h3F80_0000 | {10'b0, cpu_addr[21] & ~w32_on, cpu_addr[20:0]}) :\n"
+         "                                 (32'h3F80_0000 | {10'b0, vga_fb_rd_bank[5] & ~w32_on,\n"
+         "                                                   vga_fb_rd_bank[4:0], cpu_addr[15:0]});\n"
+         "wire        rb_hit   = rb_valid && (rb_tag == rb_byte[20:5]);\n"
+         "wire        rb_wc    = wc_valid && (wc_blk[15:0] == rb_byte[20:5]);\n"
+         "wire [31:0] rb_dword = rb_data[rb_byte[4:2] * 32 +: 32];"),
+        ("        wc_valid <= 0;   // MEGA65 write combining\n"
+         "        wc_be <= 32'd0;\n"
+         "        wc_idle <= 4'd0;\n"
+         "    end else begin",
+         "        wc_valid <= 0;   // MEGA65 write combining\n"
+         "        wc_be <= 32'd0;\n"
+         "        wc_idle <= 4'd0;\n"
+         "        rb_valid <= 0;   // MEGA65 read buffer\n"
+         "        dbg_fb_rd <= 0;\n"
+         "        dbg_rb_fill <= 0;\n"
+         "    end else begin"),
+        ("        vga_accepted <= 0;\n        case (state)",
+         "        vga_accepted <= 0;\n"
+         "        dbg_fb_rd <= 0;     // MEGA65 read buffer\n"
+         "        dbg_rb_fill <= 0;\n"
+         "        case (state)"),
+        ("                            wc_be[wc_b] <= 1'b1;\n"
+         "                        end\n"
+         "                end else if (wc_valid && ((cpu_valid && (vga_rgn || lfb_rgn || w32_mmu_rgn ||\n"
+         "                                                        shared_rgn)) || &wc_idle)) begin",
+         "                            wc_be[wc_b] <= 1'b1;\n"
+         "                        end\n"
+         "                    // MEGA65 read buffer: the store's bytes in it too while it holds the block\n"
+         "                    if (rb_valid && rb_tag == wc_tag[15:0])\n"
+         "                        for (wc_b = 0; wc_b < 32; wc_b = wc_b + 1)\n"
+         "                            if (wc_slot == wc_b / 8 && wc_bmask[wc_b % 8])\n"
+         "                                rb_data[wc_b * 8 +: 8] <= cpu_din[(wc_b % 4) * 8 +: 8];\n"
+         "                end else if (rb_rd && rb_hit) begin\n"
+         "                    // MEGA65 read buffer: the dword from it, answered in the next clock (as an\n"
+         "                    // unmapped read); the write-combining buffer's bytes are in it already\n"
+         "                    vga_accepted <= 1;\n"
+         "                    vga_busy <= 1;\n"
+         "                    vga_dout <= rb_dword;\n"
+         "                    dbg_fb_rd <= 1;\n"
+         "                    state <= RB_HIT;\n"
+         "                end else if (wc_valid && ((cpu_valid && (vga_rgn || lfb_rgn || w32_mmu_rgn ||\n"
+         "                                                        shared_rgn) &&\n"
+         "                                           !(rb_rd && !rb_wc)) || &wc_idle)) begin\n"
+         "                    // (MEGA65 read buffer: not for a read of a block the buffer has no\n"
+         "                    // bytes of: that burst can go first)"),
+        ("                    wc_cnt  <= {1'b0, wc_lastw} - {1'b0, wc_first} + 3'd1;\n"
+         "                end else if (cpu_valid && shared_rgn) begin",
+         "                    wc_cnt  <= {1'b0, wc_lastw} - {1'b0, wc_first} + 3'd1;\n"
+         "                end else if (rb_rd) begin\n"
+         "                    // MEGA65 read buffer: the read's 32 bytes as one burst of 4 words; the\n"
+         "                    // read is answered when its word comes\n"
+         "                    vga_accepted <= 1;\n"
+         "                    vga_busy <= 1;\n"
+         "                    rb_valid <= 0;\n"
+         "                    rb_tag <= rb_byte[20:5];\n"
+         "                    rb_want <= rb_byte[4:2];\n"
+         "                    rb_cnt <= 2'd0;\n"
+         "                    fb_ddram_addr <= {rb_byte[31:5], 2'b00};\n"
+         "                    dbg_fb_rd <= 1;\n"
+         "                    dbg_rb_fill <= 1;\n"
+         "                    state <= RB_FILL;\n"
+         "                end else if (cpu_valid && shared_rgn) begin"),
+        ("                if (!fb_ddram_busy) state <= FB_READ_WAIT;",
+         "                if (!fb_ddram_busy) begin\n"
+         "                    state <= FB_READ_WAIT;\n"
+         "                    if (!fb_shared) dbg_fb_rd <= 1;   // MEGA65 read buffer: counted\n"
+         "                end"),
+        ("            W32_WAIT: begin   // MEGA65 W32i",
+         "            RB_FILL:   // MEGA65 read buffer: rd held until the port takes the burst\n"
+         "                if (!fb_ddram_busy) state <= RB_WAIT;\n"
+         "            RB_WAIT:   // MEGA65 read buffer: the 4 words in order, the read's answered as it comes\n"
+         "                if (fb_ddram_dout_ready) begin\n"
+         "                    rb_data[rb_cnt * 64 +: 64] <= fb_ddram_dout;\n"
+         "                    if (rb_cnt == rb_want[2:1]) begin\n"
+         "                        vga_dout <= rb_want[0] ? fb_ddram_dout[63:32] : fb_ddram_dout[31:0];\n"
+         "                        vga_dout_ready <= 1;\n"
+         "                    end\n"
+         "                    rb_cnt <= rb_cnt + 2'd1;\n"
+         "                    if (rb_cnt == 2'd3) begin\n"
+         "                        rb_valid <= 1;\n"
+         "                        state <= IDLE;\n"
+         "                        vga_busy <= 0;\n"
+         "                    end\n"
+         "                end\n"
+         "            RB_HIT: begin   // MEGA65 read buffer\n"
+         "                vga_dout_ready <= 1;\n"
+         "                state <= IDLE;\n"
+         "                vga_busy <= 0;\n"
+         "            end\n"
+         "            W32_WAIT: begin   // MEGA65 W32i"),
+        ("            default: ;\n        endcase\n    end\nend\n",
+         "            default: ;\n"
+         "        endcase\n"
+         "        // MEGA65 read buffer: emptied by a store past it, the accelerator's writes, rb_off\n"
+         "        if (state == FB_WRITE || rb_inval || rb_off) rb_valid <= 0;\n"
+         "    end\n"
+         "end\n"),
+    ],
+    "z486_MiSTer/src/system.sv": [
+        ("\tinput         wc_off,         // MEGA65 debug: framebuffer stores one by one (main_memory.sv)",
+         "\tinput         wc_off,         // MEGA65 debug: framebuffer stores one by one (main_memory.sv)\n"
+         "\tinput         rb_off,         // MEGA65 debug: framebuffer reads one by one (main_memory.sv)\n"
+         "\toutput        dbg_fb_rd,      // MEGA65 debug: a CPU read of the framebuffer (a clock)\n"
+         "\toutput        dbg_rb_fill,    // MEGA65 debug: a read-buffer burst (a clock)"),
+        ("    .wc_off            (wc_off),            // MEGA65 write combining (z486_sources.py)",
+         "    .wc_off            (wc_off),            // MEGA65 write combining (z486_sources.py)\n"
+         "    .rb_off            (rb_off),            // MEGA65 read buffer (z486_sources.py)\n"
+         "    .rb_inval          (w32a_ddram_we && !w32a_ddram_busy),   // an accelerator write taken\n"
+         "    .dbg_fb_rd         (dbg_fb_rd),\n"
+         "    .dbg_rb_fill       (dbg_rb_fill),"),
+    ],
+}
+for _rel, _patches in RB_PATCHES.items():
+    PATCHES.setdefault(_rel, []).extend(_patches)
+
 # The IDE channels' missing slave (2026-12-29, issue 13). ide.v keeps one task file and status for
 # both drives and knows which are there (present, set by pc_mgmt.vhd and pc_cdrom.vhd: the master
 # only, on both channels), but with the slave selected it answered with the master's registers
