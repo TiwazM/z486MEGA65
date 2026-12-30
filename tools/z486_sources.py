@@ -1354,6 +1354,60 @@ FAST_SEL_PATCHES = {
 for _rel, _patches in FAST_SEL_PATCHES.items():
     PATCHES.setdefault(_rel, []).extend(_patches)
 
+# The IDE channels' missing slave (2026-12-29, issue 13). ide.v keeps one task file and status for
+# both drives and knows which are there (present, set by pc_mgmt.vhd and pc_cdrom.vhd: the master
+# only, on both channels), but with the slave selected it answered with the master's registers
+# and status (ready, writable) and took its commands, which pc_mgmt/pc_cdrom aborted. NetBSD's
+# wdc probe kept such a drive, its pre-ATA fallback made it a 68 MB "ST506" (1024 x 8 x 17) and
+# every read of it failed. Now a drive that is not there reads 00h in registers 1-5, the status
+# and the alternate status (an ATA-3 master answering for a missing slave; QEMU does the same),
+# and a command written while it is selected is not taken, except EXECUTE DEVICE DIAGNOSTIC. The
+# Bochs BIOS's probe then sees no echo of its 55h/AAh and stops there (it read cylinder FFFFh
+# after a reset before). Benches: CORE/sim/run_disks.sh (tb_ide, tb_cdrom).
+IDE_PATCHES = {
+    "z486_MiSTer/src/soc/ide.v": [
+    ("assign drive_en = present;\n",
+     "assign drive_en = present;\n"
+     "\n"
+     "// MEGA65 (z486_sources.py): a drive that is not there (the slave, on both channels) reads\n"
+     "// 00h in its task file and status, as an ATA-3 master answers for a missing slave (and as\n"
+     "// QEMU), and a command written while it is selected is not taken, except EXECUTE DEVICE\n"
+     "// DIAGNOSTIC (the master runs that for the channel). Before, the slave showed the master's\n"
+     "// registers and status (ready, writable) and aborted IDENTIFY: NetBSD took it for a pre-ATA\n"
+     "// disk, a 68 MB \"ST506\" of 1024 x 8 x 17 that no read reached (issue 13).\n"
+     "wire sel_absent = ~present[drv_addr[4]];\n"
+     "wire cmd_wr     = io_wr && io_address == 7 && !(sel_absent && io_writedata[7:0] != 8'h90);\n"),
+    ("                   1: io_readdata <= error;\n"
+     "                   2: io_readdata <= (hob ? sector_count[15:8] : sector_count[7:0] );\n"
+     "                   3: io_readdata <= (hob ? sector[15:8]       : sector[7:0]       );\n"
+     "                   4: io_readdata <= (hob ? cylinder[23:16]    : cylinder[7:0]     );\n"
+     "                   5: io_readdata <= (hob ? cylinder[31:24]    : cylinder[15:8]    );\n"
+     "                   6: io_readdata <= drv_addr;\n"
+     "                   7: io_readdata <= status;\n"
+     "                  14: io_readdata <= status;\n",
+     "                   1: io_readdata <= sel_absent ? 32'd0 : error;   // MEGA65: sel_absent\n"
+     "                   2: io_readdata <= sel_absent ? 32'd0 : (hob ? sector_count[15:8] : sector_count[7:0] );\n"
+     "                   3: io_readdata <= sel_absent ? 32'd0 : (hob ? sector[15:8]       : sector[7:0]       );\n"
+     "                   4: io_readdata <= sel_absent ? 32'd0 : (hob ? cylinder[23:16]    : cylinder[7:0]     );\n"
+     "                   5: io_readdata <= sel_absent ? 32'd0 : (hob ? cylinder[31:24]    : cylinder[15:8]    );\n"
+     "                   6: io_readdata <= drv_addr;\n"
+     "                   7: io_readdata <= sel_absent ? 32'd0 : status;\n"
+     "                  14: io_readdata <= sel_absent ? 32'd0 : status;\n"),
+    ("    else if(io_wr && io_address == 7)        cmd <= io_writedata[7:0];\n",
+     "    else if(cmd_wr)                          cmd <= io_writedata[7:0];   // MEGA65: cmd_wr\n"),
+    ("    else if(io_wr && io_address == 7)        status <= 8'h80;\n",
+     "    else if(cmd_wr)                          status <= 8'h80;   // MEGA65: cmd_wr\n"),
+    ("    else if(io_wr && io_address == 7)        io_wait <= use_wait;\n",
+     "    else if(cmd_wr)                          io_wait <= use_wait;   // MEGA65: cmd_wr\n"),
+    ("    else if(io_wr && io_address == 7)        request <= 3'b100;\n",
+     "    else if(cmd_wr)                          request <= 3'b100;   // MEGA65: cmd_wr\n"),
+    ("    else if((io_read | io_wr) && io_address == 7)                                  irq <= 1'b0;\n",
+     "    else if((io_read && io_address == 7) || cmd_wr)                                irq <= 1'b0;   // MEGA65: cmd_wr\n"),
+    ],
+}
+for _rel, _patches in IDE_PATCHES.items():
+    PATCHES.setdefault(_rel, []).extend(_patches)
+
 
 def _manifest(path, base, skip=None):
     out = []

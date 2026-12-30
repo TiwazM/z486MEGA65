@@ -12,7 +12,9 @@
 --     ATAPI signature (sector count 1, sector 1, cylinder EB14h, status 00h); IDENTIFY DEVICE
 --     is aborted with it, IDENTIFY PACKET DEVICE (PIO only), DEVICE RESET, EXECUTE DIAGNOSTIC
 --     and the power and feature commands work. The slave is never there (as on the first
---     channel: its cylinder reads FFFFh after a reset, its commands are aborted).
+--     channel): ide.v, as z486_sources.py patches it (IDE_PATCHES), reads 00h in its task
+--     file and status and does not take its commands (EXECUTE DIAGNOSTIC aside), so what this
+--     writes for it below (cylinder FFFFh, an abort) is only seen if that patch is gone.
 --   * PACKET: DRQ for the 12-byte command (interrupt reason CoD, no interrupt), then the
 --     command: TEST UNIT READY, REQUEST SENSE, INQUIRY, MODE SENSE (6) and (10) (pages 01h,
 --     0Dh, 0Eh, 2Ah and 3Fh), MODE SELECT (page 0Eh's volumes kept), START STOP UNIT, PREVENT

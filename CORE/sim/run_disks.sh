@@ -2,7 +2,7 @@
 # Runs the disk testbenches with Vivado 2022.2's xsim in the vivado-on-mac container:
 #   CORE/sim/tb_floppy.sv  floppy drives A: and B: (floppy.v, rtc.v) against pc_mgmt.vhd and
 #                          disk_sd.vhd
-#   CORE/sim/tb_ide.sv     the hard disk (ide.v, rtc.v) against the same
+#   CORE/sim/tb_ide.sv     the hard disk (ide.v as z486_sources.py patches it, rtc.v) against the same
 #   CORE/sim/tb_cdrom.sv   the CD-ROM drive (ide.v of both channels) against pc_mgmt.vhd with
 #                          pc_cdrom.vhd and disk_sd.vhd
 # CORE/sim/run_disks.sh [tb_floppy|tb_ide|tb_cdrom] runs one; without an argument, all three.
@@ -25,6 +25,7 @@
 # Output in CORE/sim/build/.
 set -e
 root=${0:A:h:h:h}
+python3 "$root/tools/z486_sources.py" > /dev/null     # CORE/gen: ide.v as patched (IDE_PATCHES)
 vom=${VIVADO_ON_MAC:-$HOME/Documents/vivado-on-mac}
 image=${M65_IMAGE:-m65build}
 tbs=${1:-tb_floppy tb_ide tb_cdrom}
@@ -59,7 +60,7 @@ docker run --init --rm --platform linux/amd64 --user 1000:1000 -e HOME=/home/use
         xvlog --relax /core/z486_MiSTer/src/common/simple_fifo.v /core/z486_MiSTer/src/common/simple_ram.v \
               /core/z486_MiSTer/src/common/dpram.v \$XILINX_VIVADO/data/verilog/src/glbl.v &&
         xvlog --relax -sv /core/z486_MiSTer/src/soc/floppy.v /core/z486_MiSTer/src/soc/rtc.v \
-              /core/z486_MiSTer/src/soc/ide.v /core/z486_MiSTer/src/iobus_adapter.sv \
+              /core/CORE/gen/z486_MiSTer/src/soc/ide.v /core/z486_MiSTer/src/iobus_adapter.sv \
               /core/CORE/sim/tb_floppy.sv /core/CORE/sim/tb_ide.sv /core/CORE/sim/tb_cdrom.sv &&
         xvhdl -2008 sdhost_pkg.vhd /core/M2M/vhdl/cdc_stable.vhd /core/M2M/vhdl/tdp_ram.vhd \
                     /core/M2M/vhdl/2port2clk_ram.vhd /core/M2M/vhdl/qnice_csr.vhd \

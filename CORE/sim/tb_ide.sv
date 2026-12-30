@@ -6,8 +6,8 @@
 // through its real I/O adapter, 8-bit registers and the 16-bit data port) and rtc.v (the CMOS)
 // against pc_mgmt.vhd (the management bus) and disk_sd.vhd (the image file through the SD engine
 // port), with a model of the SD host controller's engine port behind them. The test does what
-// the Bochs BIOS's ATA probe and INT 13h do: soft reset (the master, then the slave, which must
-// read cylinder FFFFh), IDENTIFY, LBA28 reads across the image file's two extents, writes, SET
+// the Bochs BIOS's ATA probe and INT 13h do: soft reset (the master, then the slave, which is
+// not there: its task file and status read 00h, a command for it is not taken), IDENTIFY, LBA28 reads across the image file's two extents, writes, SET
 // MULTIPLE and READ MULTIPLE, an unknown command (aborted), CHS reads and a write (16 heads x 63
 // sectors, the task file counting on); block mode (SET MULTIPLE 16 and 4, READ and WRITE MULTIPLE:
 // a DRQ block and an interrupt per 16 or 4 sectors, the last block what is left, READ/WRITE
@@ -641,12 +641,34 @@ module tb_ide #(
         inb(16'h1f1, er);
         check(er == 8'h01, $sformatf("reset, master: diagnostic code %02x", er));
 
-        // the slave selected: nothing there (cylinder FFFFh)
+        // the slave selected: not there. As an ATA-3 master answers for a missing slave (and
+        // QEMU): its task file and status read 00h, a write to it does not read back (NetBSD's
+        // writability test), a command for it is not taken (no interrupt, the master's status
+        // as it was). Until 2026-12-29 it showed the master's registers (ready, writable,
+        // cylinder FFFFh after a reset) and aborted IDENTIFY: NetBSD made a 68 MB "ST506" of
+        // it (issue 13; z486_sources.py IDE_PATCHES)
         outb(16'h1f6, 8'hb0);
         outb(16'h3f6, 8'h04); repeat (50) @(posedge clk); outb(16'h3f6, 8'h00);
+        outb(16'h1f6, 8'ha0);                    // the reset done, seen from the master
         wait_ready(st);
-        inb(16'h1f4, cl); inb(16'h1f5, ch);
-        check(cl == 8'hff && ch == 8'hff, $sformatf("reset, slave: cylinder %02x%02x", ch, cl));
+        outb(16'h1f6, 8'hb0);
+        inb(16'h1f1, er); inb(16'h1f2, sc); inb(16'h1f3, sn); inb(16'h1f4, cl); inb(16'h1f5, ch);
+        inb(16'h1f7, st);
+        check(er == 0 && sc == 0 && sn == 0 && cl == 0 && ch == 0 && st == 0,
+              $sformatf("reset, slave: %02x %02x %02x %02x %02x, status %02x", er, sc, sn, cl, ch, st));
+        inb(16'h3f6, st);
+        check(st == 0, $sformatf("slave: alternate status %02x", st));
+        outb(16'h1f4, 8'h02); inb(16'h1f4, cl);
+        check(cl == 0, $sformatf("slave: cylinder low %02x after writing 02h", cl));
+        k = irq_count;
+        outb(16'h1f7, 8'hec);
+        repeat (3000) @(posedge clk);
+        check(irq_count == k, $sformatf("slave: IDENTIFY not taken (%0d interrupts)", irq_count - k));
+        outb(16'h1f6, 8'ha0);
+        inb(16'h1f7, st);
+        check(st == 8'h50, $sformatf("master after the slave's IDENTIFY: status %02x", st));
+        inb(16'h1f4, cl);
+        check(cl == 8'h02, $sformatf("master: cylinder low %02x (written with the slave selected)", cl));
 
         // IDENTIFY
         outb(16'h1f6, 8'ha0);

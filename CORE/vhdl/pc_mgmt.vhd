@@ -41,7 +41,8 @@
 --     (CMOS 39h: LBA) and reads and writes by LBA, or, for a disk of 504 MB or less, whose
 --     translated geometry is this one, by CHS: (cylinder * 16 + head) * 63 + sector - 1, and
 --     the task file counts sector, head and cylinder on. Request 110 (reset): the task file with BSY, then ready (the slave,
---     never there, reads cylinder FFFFh: the BIOS's probe takes it as absent). Request 100 (a
+--     never there, gets cylinder FFFFh; ide.v as z486_sources.py patches it (IDE_PATCHES)
+--     reads 00h for it anyway and does not take its commands: issue 13). Request 100 (a
 --     command): EC IDENTIFY, 20/21 reads and 30/31 writes one sector per block, C4/C5 (READ and
 --     WRITE MULTIPLE) as many as C6 (SET MULTIPLE MODE) set: 1, 2, 4, 8 or 16 (IDENTIFY word
 --     47: 16 at most; word 59 the setting; 16 until C6, after a PC restart and a disk change;

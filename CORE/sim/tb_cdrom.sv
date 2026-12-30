@@ -674,13 +674,17 @@ module tb_cdrom #(
         inb(16'h172, sc); inb(16'h173, sn); inb(16'h174, cl); inb(16'h175, ch);
         check(sc == 1 && sn == 1 && cl == 8'h14 && ch == 8'heb && st == 8'h00,
               $sformatf("reset, master: %02x %02x %02x %02x, status %02x", sc, sn, cl, ch, st));
-        // the slave: not there
+        // the slave: not there, its task file and status 00h (z486_sources.py IDE_PATCHES,
+        // issue 13: until 2026-12-29 the master's registers and cylinder FFFFh)
         outb(16'h176, 8'hb0);
         outb(16'h376, 8'h04); repeat (50) @(posedge clk); outb(16'h376, 8'h00);
         repeat (2000) @(posedge clk);
+        outb(16'h176, 8'ha0);
         wait_ready(16'h170, st);
-        inb(16'h174, cl); inb(16'h175, ch);
-        check(cl == 8'hff && ch == 8'hff, $sformatf("reset, slave: cylinder %02x%02x", ch, cl));
+        outb(16'h176, 8'hb0);
+        inb(16'h172, sc); inb(16'h173, sn); inb(16'h174, cl); inb(16'h175, ch); inb(16'h177, st);
+        check(sc == 0 && sn == 0 && cl == 0 && ch == 0 && st == 0,
+              $sformatf("reset, slave: %02x %02x %02x %02x, status %02x", sc, sn, cl, ch, st));
 
         // IDENTIFY DEVICE: aborted, the signature
         outb(16'h176, 8'ha0);
