@@ -4,8 +4,8 @@ A port of [z486_MiSTer](https://github.com/nand2mario/z486_MiSTer), nand2mario's
 486DX2-class PC built around the [z486](https://github.com/nand2mario/z486) CPU,
 to the MEGA65 R6.
 
-It runs at 66 MHz, boots DOS, Windows 3.11 to 98, OS/2 Warp 4 and Linux, and
-plays games from the CD era. The current version is **v0.6** (see
+It runs at 66 MHz, boots DOS, Windows 3.11 to 98, OS/2 Warp 4, Linux and
+NetBSD, and plays games from the CD era. The current version is **v0.6.1** (see
 [Releases](https://github.com/TiwazM/z486MEGA65/releases)).
 
 ## Features
@@ -31,6 +31,10 @@ plays games from the CD era. The current version is **v0.6** (see
   its BIOS (as the firmware patches it) offers as VESA 2.0 linear modes.
   Windows 95, Windows 98 and OS/2 drive it with their own W32 drivers (see
   [Getting started](#getting-started))
+- Video memory in 32-byte blocks: the CPU's writes to the SVGA framebuffer
+  (linear window and packed banks) are combined into bursts and its reads come
+  from a burst-filled buffer, about 47 MB/s written and 17 MB/s read (W32SPD's
+  dword tests; 26 and 6.6 MB/s before)
 - HDMI out at 720p, 640x480, 480p, 576p (50 Hz), 800x600, 1024x768, 1280x960 (4:3), 1280x1024 (5:4),
   or the PC's own native resolution (with "Refresh: Original (VGA)", DOS text and 320x200 at 70 Hz,
   as a VGA card sends them)
@@ -128,6 +132,8 @@ from its CD, its desktop at 1024x768 in 256 colours with its W32 driver on the
 W32i, hardware cursor and accelerator included, or with its ET4000 driver; in
 65536 with the Generic VESA GRADD),
 Linux (TinyCore with CorePlus, Damn Small Linux installed onto the hard disk),
+NetBSD 11.1 (installed from its CD with its LEGACY kernel, see below; the
+network card),
 DOOM, SimCity 2000, Wing Commander III, King's Quest VI, Phantasmagoria, The
 7th Guest, Ultima Underworld 1 and 2, Day of the Tentacle (CD talkie), The
 Secret of Monkey Island (CD, with its CD music), Gabriel Knight (CD), Jazz
@@ -167,6 +173,16 @@ boot menu. Its X (Xvesa) offers the VESA modes, up to 800x600 in True Color. Its
 "fb" entries need a linear framebuffer: on the W32i they work (fb1024x768
 tried: Linux's VESA framebuffer at 1024x768 in High Color, the desktop on top
 of it); on the ET4000AX they stop (see Known limits).
+NetBSD 11.1 (i386) needs its LEGACY kernel: GENERIC attaches the VGA console
+only on PCI, which the PC doesn't have, and stops with "cnopen: no console
+device". Install from the full CD image, `NetBSD-11.1-i386.iso` (`boot.iso`
+carries only GENERIC): choose "Drop to boot prompt" and type
+`boot /i386/binary/kernel/netbsd_legacy.gz` (with `_`: the boot loader reads
+the CD's plain ISO 9660 names). The installer puts GENERIC on the disk, so
+before it reboots, open its shell (config menu, "Run /bin/sh") and run
+`tar -xzpf /i386/binary/sets/kern-LEGACY.tgz -C /targetroot`. Leave the CD in
+until the reboot: the installer runs from it. With the menu's "Network card"
+on, NetBSD finds the NE2000 as `ne1` (`dhcpcd ne1`).
 
 ## Getting started
 
@@ -471,12 +487,20 @@ its frames to the network; here the core does that itself.
   copy-protected disks).
 - The Eleventh Hour (SciTech's UniVBE built in) wants a linear framebuffer: on
   the W32i it uses the BIOS's (VESA 2.0, with its protected mode interface) and
-  starts in High Color from its CD's `GO`. On the ET4000AX UniVBE gives it none,
-  and it draws through UniVBE's virtual buffer, which with the game's
-  `hardwarebuffer YES` ends in a black screen while the sound plays.
+  starts in High Color from its CD's `GO`. In High Color its speech crackles
+  with the game's `hardwarebuffer NO` (the CPU fills the picture too late);
+  with `hardwarebuffer YES` it plays clean, but the game's second frame in
+  video memory shows as a flickering band below its picture (the mode on
+  screen is 640x480). In 256 colours it plays clean. On the ET4000AX UniVBE
+  gives it none, and it draws through UniVBE's virtual buffer, which with the
+  game's `hardwarebuffer YES` ends in a black screen while the sound plays.
 - Linux's VESA framebuffer (`vga=791` and the like) stops with "undefined mode
   number" on the ET4000AX, whose BIOS offers no linear modes. Use the W32i,
   whose BIOS offers them (VESA 2.0).
+- NetBSD 11's X server finds no display driver: they want PCI or a framebuffer
+  console (`vesa` reports no devices, `wsfb` finds no framebuffer on the LEGACY
+  kernel's text console), as on a real ISA or VLB 486. The console, disks and
+  network work.
 - OS/2's display drivers for the W32i: its "Tseng Laboratories ET4000/W32,
   /W32i, /W32p" driver runs the desktop with the W32i's hardware pointer and
   accelerator (640x480 and 1024x768 in 256 colours tried; the 65536 and 16.7

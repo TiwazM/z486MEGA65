@@ -346,6 +346,17 @@ hdmi_clk +0.362 ns, qnice_clk +0.305 ns, mt32_clk +1.918 ns, hold +0.053 ns; 105
 (78.5 %), 94.85 % slices, block RAM 359/364, 87 DSPs; reset release (`tools/reset_check.tcl`)
 recovery +2.94 ns, removal +2.38 ns. Released as v0.6.
 
+v0.6.1 (2026-12-30) is v06ide, a fresh `impl strong` of main 7909b4d: the W32i BIOS as VESA 2.0
+(linear framebuffer, palette call, page flips at the retrace, protected mode interface), write
+combining and a read buffer for the SVGA framebuffer (W32SPD, off -> on: STOSD 25.7 -> 46.8
+MB/s, RAM to video 25.6 -> 46.2, video to RAM MOVSD 6.6 -> 17.0, MOVSB 1.67 -> 5.1), and the
+IDE fix for a missing slave (NetBSD's 68 MB disk, issue 13). main_clk +0.302 ns (+0.002 at the
+implementation target), hdmi_clk +0.644 ns, qnice_clk +0.033 ns, mt32_clk +2.855 ns, hold
++0.036 ns; 106.1K LUTs (79.3 %), 95.34 % slices, block RAM 359/364, 87 DSPs; reset release
+(`tools/reset_check.tcl`) recovery +2.15 ns, removal +3.35 ns. On the board: DOS, Windows 95
+and 98 SE, OS/2 Warp 4, Damn Small Linux (hda and hdc only, vesafb at 1024x768) and NetBSD
+11.1 (LEGACY kernel: wd0 only, ne1 with DHCP); Quake `timedemo demo1` 8.2 fps.
+
 ## Builds
 
 The whole core at **64 MHz** with the disks (floppies A: and B:, the IDE hard
