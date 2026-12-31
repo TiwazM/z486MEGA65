@@ -5,7 +5,7 @@ A port of [z486_MiSTer](https://github.com/nand2mario/z486_MiSTer), nand2mario's
 to the MEGA65 R6.
 
 It runs at 66 MHz, boots DOS, Windows 3.11 to 98, OS/2 Warp 4, Linux, NetBSD and
-OPENSTEP, and plays games from the CD era. The current version is **v0.6.1** (see
+OPENSTEP, and plays games from the CD era. The current version is **v0.6.2** (see
 [Releases](https://github.com/TiwazM/z486MEGA65/releases)).
 
 ## Features
@@ -536,6 +536,10 @@ its frames to the network; here the core does that itself.
   ET4000" driver (1024x768 in 4 greys, 96 KB a plane), shows lines 512 to 767
   over lines 0 to 255. Packed SVGA modes (256 colours and more) don't have
   this limit.
+- The scaler only enlarges: an HDMI mode narrower than the PC's picture (576p
+  with a 1024x768 desktop, for example) shows only the picture's left part,
+  with lines dropped. Use "native" or a wider HDMI mode for 800x600 and
+  1024x768.
 - NetBSD 11's X server finds no display driver: they want PCI or a framebuffer
   console (`vesa` reports no devices, `wsfb` finds no framebuffer on the LEGACY
   kernel's text console), as on a real ISA or VLB 486. The console, disks and

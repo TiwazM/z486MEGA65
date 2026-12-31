@@ -357,6 +357,14 @@ implementation target), hdmi_clk +0.644 ns, qnice_clk +0.033 ns, mt32_clk +2.855
 and 98 SE, OS/2 Warp 4, Damn Small Linux (hda and hdc only, vesafb at 1024x768) and NetBSD
 11.1 (LEGACY kernel: wd0 only, ne1 with DHCP); Quake `timedemo demo1` 8.2 fps.
 
+v0.6.2 (2026-12-31) is v0.6.1's layout (v06ide, the same routed design) with main 5cd2fde's
+firmware (`build_r6.sh patch`, all 24 QNICE block RAMs checked against v0.6.1's before
+patching): the W32i BIOS's 4F00h copies its mode list into the caller's block (OPENSTEP 4.2
+Patch 4's boot loader). Timing, size and reset release as v0.6.1. On the board: OPENSTEP 4.2
+with Patch 4's VESA driver at 1024x768x256 from a cold start, 4F00h in DEBUG (the list at
+ES:0222, 28 modes), Quake at 640x480 (VESA), The Eleventh Hour, Damn Small Linux's vesafb at
+1024x768x16 and Windows 95 at 1024x768 High Color.
+
 ## Builds
 
 The whole core at **64 MHz** with the disks (floppies A: and B:, the IDE hard
