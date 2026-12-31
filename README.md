@@ -122,82 +122,117 @@ OPENSTEP, and plays games from the CD era. The current version is **v0.6.2** (se
 
 ## Tested
 
-On an R6: MS-DOS, FreeDOS, Windows 3.11 (SVGA up to 1024x768 in 256 colours
-and 800x600 in 16, Media Player CD audio), Windows 95 (High Color, on the W32i
-with its W32 driver, the hardware cursor and the accelerator; its own CD-ROM
-driver: AutoRun, CD Player, AVIs from the CD), Windows 98 SE (installed from its
-CD; on the W32i its W32 driver at 1024x768 in High Color, with the hardware
-cursor and the accelerator; the network card), OS/2 Warp 4 (4.52, installed
-from its CD, its desktop at 1024x768 in 256 colours with its W32 driver on the
-W32i, hardware cursor and accelerator included, or with its ET4000 driver; in
-65536 with the Generic VESA GRADD),
-Linux (TinyCore with CorePlus, Damn Small Linux installed onto the hard disk),
-NetBSD 11.1 (installed from its CD with its LEGACY kernel, see below; the
-network card), OPENSTEP 4.2 (installed from its CD, its desktop at up to
-1024x768 in 256 colours with Patch 4's VESA driver on the W32i, see below),
-DOOM, SimCity 2000, Wing Commander III, King's Quest VI, Phantasmagoria, The
-7th Guest, Ultima Underworld 1 and 2, Day of the Tentacle (CD talkie), The
-Secret of Monkey Island (CD, with its CD music), Gabriel Knight (CD), Jazz
-Jackrabbit, TIE Fighter, The 11th Hour (on the W32i, see Known limits), and
-Quake (slowly: 8.1 fps in
-`timedemo demo1` and `demo2`, its CD music playing from a BIN/CUE while it
-loads from the hard disk; 486Quake, a build tuned for 486s, 9 fps).
-On the Roland MT-32: Ultima Underworld 2, Day of the Tentacle, Gabriel Knight
-and Wing Commander III.
-Benchmarks: Chris's 3D Benchmark 43.3 (25.9 fps), SpeedSys 4.78 (CPU 24.10,
-linear read 10.4 MB/s), Dr. Hardware's Softstones 10,070, PC Player Benchmark
-13.7 fps, Superscape 49.5 fps.
+All on an R6.
 
-Wing Commander III runs best without EMM386 (`HIMEM.SYS` only): with it, a
-video can hang the game on a black screen.
-King's Quest VI's intro movie tears (the lower part of the picture an older
-frame) and judders in the boat scene with the game's own VGA driver: the VGA
-driver from a later Sierra game (the Gabriel Knight demo's), a known fix for
-KQ6, cures both.
-DOS Quake (and 486Quake) calibrates the joystick on port 2 as it starts,
-after "Playing registered version.", with its prompts on a console that isn't
-on screen yet, so it seems to hang. Set "Joystick: Off" in the menu (HELP)
-and Quake starts straight away: no `-nojoy` needed.
-On the W32i, Quake's console (`vid_describemodes`, `vid_mode`) offers the VESA
-modes through its linear framebuffer: 640x400 and 640x480, and the larger ones
-with `quake -mem 16` (640x480 tried).
-Windows 3.11 runs at up to 1024x768 in 256 colours with Microsoft's generic
-"Super VGA 256 colors" driver (`SVGA.EXE` from the Windows Driver Library,
-through the ET4000 BIOS's VESA calls); pick the mode in Windows Setup
-(Options, Change System Settings, Display). Its own drivers stop at 800x600 in
-16 colours.
-TinyCore and its CorePlus image: add `rootfstype=ramfs` to the boot line. Its
-default root filesystem may use only half of the 64 MB, and CorePlus's
-extensions run out of memory in it.
-Damn Small Linux installed onto the hard disk: pick the plain "DSL" entry in its
-boot menu. Its X (Xvesa) offers the VESA modes, up to 800x600 in True Color. Its
-"fb" entries need a linear framebuffer: on the W32i they work (fb1024x768
-tried: Linux's VESA framebuffer at 1024x768 in High Color, the desktop on top
-of it); on the ET4000AX they stop (see Known limits).
+### Systems
+
+- **MS-DOS** and **FreeDOS**
+- **Windows 3.11**: SVGA up to 1024x768 in 256 colours and 800x600 in 16
+  (see the tips below); Media Player plays CD audio
+- **Windows 95**: High Color on the W32i with its W32 driver, the hardware
+  cursor and the accelerator; its own CD-ROM driver (AutoRun, CD Player, AVIs
+  from the CD)
+- **Windows 98 SE**: installed from its CD; on the W32i its W32 driver at
+  1024x768 in High Color, with the hardware cursor and the accelerator; the
+  network card
+- **OS/2 Warp 4** (4.52): installed from its CD; its desktop at 1024x768 in 256
+  colours with its W32 driver on the W32i (hardware cursor and accelerator
+  included) or with its ET4000 driver; 65536 colours with the Generic VESA GRADD
+- **Linux**: TinyCore with CorePlus, Damn Small Linux installed onto the hard
+  disk (see the tips below)
+- **NetBSD 11.1**: installed from its CD with its LEGACY kernel; the network
+  card (see [Installing NetBSD 11.1](#installing-netbsd-111))
+- **OPENSTEP 4.2**: installed from its CD; its desktop at up to 1024x768 in 256
+  colours with Patch 4's VESA driver on the W32i (see
+  [Installing OPENSTEP 4.2](#installing-openstep-42))
+
+### Games
+
+- DOOM, SimCity 2000, Wing Commander III, King's Quest VI, Phantasmagoria, The
+  7th Guest, Ultima Underworld 1 and 2, Day of the Tentacle (CD talkie), The
+  Secret of Monkey Island (CD, with its CD music), Gabriel Knight (CD), Jazz
+  Jackrabbit, TIE Fighter, The 11th Hour (on the W32i, see Known limits)
+- Quake, slowly: 8.1 fps in `timedemo demo1` and `demo2`, its CD music playing
+  from a BIN/CUE while it loads from the hard disk; 486Quake, a build tuned for
+  486s, 9 fps
+- On the Roland MT-32: Ultima Underworld 2, Day of the Tentacle, Gabriel Knight
+  and Wing Commander III
+
+### Benchmarks
+
+| Benchmark | Result |
+| --- | --- |
+| Chris's 3D Benchmark | 43.3 (25.9 fps) |
+| SpeedSys 4.78 | CPU 24.10, linear read 10.4 MB/s |
+| Dr. Hardware's Softstones | 10,070 |
+| PC Player Benchmark | 13.7 fps |
+| Superscape | 49.5 fps |
+
+### Tips
+
+- **Wing Commander III** runs best without EMM386 (`HIMEM.SYS` only): with it,
+  a video can hang the game on a black screen.
+- **King's Quest VI**: its intro movie tears (the lower part of the picture an
+  older frame) and judders in the boat scene with the game's own VGA driver.
+  The VGA driver from a later Sierra game (the Gabriel Knight demo's), a known
+  fix for KQ6, cures both.
+- **DOS Quake** (and 486Quake) calibrates the joystick on port 2 as it starts,
+  after "Playing registered version.", with its prompts on a console that isn't
+  on screen yet, so it seems to hang. Set "Joystick: Off" in the menu (HELP)
+  and Quake starts straight away: no `-nojoy` needed.
+- **Quake on the W32i**: its console (`vid_describemodes`, `vid_mode`) offers
+  the VESA modes through the linear framebuffer: 640x400 and 640x480, and the
+  larger ones with `quake -mem 16` (640x480 tried).
+- **Windows 3.11** runs at up to 1024x768 in 256 colours with Microsoft's
+  generic "Super VGA 256 colors" driver (`SVGA.EXE` from the Windows Driver
+  Library, through the ET4000 BIOS's VESA calls). Pick the mode in Windows
+  Setup (Options, Change System Settings, Display). Its own drivers stop at
+  800x600 in 16 colours.
+- **TinyCore** and its CorePlus image: add `rootfstype=ramfs` to the boot line.
+  Its default root filesystem may use only half of the 64 MB, and CorePlus's
+  extensions run out of memory in it.
+- **Damn Small Linux** installed onto the hard disk: pick the plain "DSL" entry
+  in its boot menu. Its X (Xvesa) offers the VESA modes, up to 800x600 in True
+  Color. Its "fb" entries need a linear framebuffer: on the W32i they work
+  (fb1024x768 tried: Linux's VESA framebuffer at 1024x768 in High Color, the
+  desktop on top of it); on the ET4000AX they stop (see Known limits).
+
+### Installing NetBSD 11.1
+
 NetBSD 11.1 (i386) needs its LEGACY kernel: GENERIC attaches the VGA console
 only on PCI, which the PC doesn't have, and stops with "cnopen: no console
-device". Install from the full CD image, `NetBSD-11.1-i386.iso` (`boot.iso`
-carries only GENERIC): choose "Drop to boot prompt" and type
-`boot /i386/binary/kernel/netbsd_legacy.gz` (with `_`: the boot loader reads
-the CD's plain ISO 9660 names). The installer puts GENERIC on the disk, so
-before it reboots, open its shell (config menu, "Run /bin/sh") and run
-`tar -xzpf /i386/binary/sets/kern-LEGACY.tgz -C /targetroot`. Leave the CD in
-until the reboot: the installer runs from it. With the menu's "Network card"
-on, NetBSD finds the NE2000 as `ne1` (`dhcpcd ne1`).
-OPENSTEP 4.2 (Intel) installs from its User CD with its install and driver
-floppies: for the CD-ROM pick "Primary/Secondary(Dual) EIDE and ATAPI Device
-Controllers" (type 7 for the next page of the list). Its desktop needs OPENSTEP
-4.2 Patch 4's "VESA 2.0 Display Driver" on the W32i: 256 colours from 640x480
-to 1280x1024 and 32K colours up to 1024x768, through the linear framebuffer.
-The 4.2 CD's own "Tseng Labs ET4000" driver doesn't fit (see Known limits), and
-its Window Server converts that driver with `/bin/ld`, which only the Developer
-CD brings ("Help! No Display drivers loaded!"). Without a desktop, install the
-patch from single-user mode (`-s` at the boot prompt) with the patch CD
-(archive.org's `apple-openstep-4.2-patch-4-updater.iso`, MD5
-`d32bc2da6bb8817ec00260c503526d65`) in the CD-ROM. In single-user mode its CD
-file system doesn't mount, so the commands copy the package from the CD's
-sectors, unpack it with the Installer's own tar and run its script, which
-writes the VBE boot loader:
+device".
+
+1. Boot the full CD image, `NetBSD-11.1-i386.iso` (`boot.iso` carries only
+   GENERIC).
+2. Choose "Drop to boot prompt" and type
+   `boot /i386/binary/kernel/netbsd_legacy.gz` (with `_`: the boot loader reads
+   the CD's plain ISO 9660 names).
+3. Install as usual. The installer puts GENERIC on the disk, so before it
+   reboots, open its shell (config menu, "Run /bin/sh") and run
+   `tar -xzpf /i386/binary/sets/kern-LEGACY.tgz -C /targetroot`.
+4. Leave the CD in until the reboot: the installer runs from it.
+
+With the menu's "Network card" on, NetBSD finds the NE2000 as `ne1`
+(`dhcpcd ne1`).
+
+### Installing OPENSTEP 4.2
+
+1. Install OPENSTEP 4.2 (Intel) from its User CD with its install and driver
+   floppies. For the CD-ROM, pick "Primary/Secondary(Dual) EIDE and ATAPI
+   Device Controllers" (type 7 for the next page of the list).
+2. Its desktop needs OPENSTEP 4.2 Patch 4's "VESA 2.0 Display Driver" on the
+   W32i (256 colours up to 1280x1024, 32K colours up to 1024x768, through the
+   linear framebuffer). The 4.2 CD's own "Tseng Labs ET4000" driver doesn't fit (see Known
+   limits), and its Window Server converts that driver with `/bin/ld`, which
+   only the Developer CD brings ("Help! No Display drivers loaded!").
+3. Without a desktop, install the patch from single-user mode (`-s` at the boot
+   prompt), with the patch CD in the CD-ROM: archive.org's
+   `apple-openstep-4.2-patch-4-updater.iso`, MD5
+   `d32bc2da6bb8817ec00260c503526d65`. In single-user mode the CD's file system
+   doesn't mount, so the commands copy the package from the CD's sectors,
+   unpack it with the Installer's own tar and run its script (which writes the
+   VBE boot loader), then switch the display driver:
 
 ```
 mount -o remount /
@@ -211,10 +246,19 @@ sed -e 's/ TsengLabsET4000//' -e 's/EISABus"/EISABus VBE20DisplayDriver"/' /tmp/
 sync; reboot
 ```
 
-The driver starts at 640x480 in 256 colours (`"VBE Mode" = "257"` in
-`VBE20DisplayDriver.config/Instance0.table`); 259, 261 and 263 are 800x600,
-1024x768 and 1280x1024, and 272, 275 and 278 the 32K-colour modes. A verbose
-boot (`-v`) lists them. The 4.2 CD has no NE2000 driver.
+The driver starts at 640x480 in 256 colours. Set another mode as `"VBE Mode"`
+in `/usr/Devices/VBE20DisplayDriver.config/Instance0.table`; a verbose boot
+(`-v`) lists them:
+
+| VBE Mode | Picture |
+| --- | --- |
+| 257 | 640x480, 256 colours |
+| 259 | 800x600, 256 colours |
+| 261 | 1024x768, 256 colours |
+| 263 | 1280x1024, 256 colours |
+| 272, 275, 278 | 640x480, 800x600, 1024x768, 32K colours |
+
+The 4.2 CD has no NE2000 driver.
 
 ## Getting started
 
