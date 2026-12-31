@@ -4,8 +4,8 @@ A port of [z486_MiSTer](https://github.com/nand2mario/z486_MiSTer), nand2mario's
 486DX2-class PC built around the [z486](https://github.com/nand2mario/z486) CPU,
 to the MEGA65 R6.
 
-It runs at 66 MHz, boots DOS, Windows 3.11 to 98, OS/2 Warp 4, Linux and
-NetBSD, and plays games from the CD era. The current version is **v0.6.1** (see
+It runs at 66 MHz, boots DOS, Windows 3.11 to 98, OS/2 Warp 4, Linux, NetBSD and
+OPENSTEP, and plays games from the CD era. The current version is **v0.6.1** (see
 [Releases](https://github.com/TiwazM/z486MEGA65/releases)).
 
 ## Features
@@ -133,7 +133,8 @@ W32i, hardware cursor and accelerator included, or with its ET4000 driver; in
 65536 with the Generic VESA GRADD),
 Linux (TinyCore with CorePlus, Damn Small Linux installed onto the hard disk),
 NetBSD 11.1 (installed from its CD with its LEGACY kernel, see below; the
-network card),
+network card), OPENSTEP 4.2 (installed from its CD, its desktop at up to
+1024x768 in 256 colours with Patch 4's VESA driver on the W32i, see below),
 DOOM, SimCity 2000, Wing Commander III, King's Quest VI, Phantasmagoria, The
 7th Guest, Ultima Underworld 1 and 2, Day of the Tentacle (CD talkie), The
 Secret of Monkey Island (CD, with its CD music), Gabriel Knight (CD), Jazz
@@ -183,6 +184,37 @@ before it reboots, open its shell (config menu, "Run /bin/sh") and run
 `tar -xzpf /i386/binary/sets/kern-LEGACY.tgz -C /targetroot`. Leave the CD in
 until the reboot: the installer runs from it. With the menu's "Network card"
 on, NetBSD finds the NE2000 as `ne1` (`dhcpcd ne1`).
+OPENSTEP 4.2 (Intel) installs from its User CD with its install and driver
+floppies: for the CD-ROM pick "Primary/Secondary(Dual) EIDE and ATAPI Device
+Controllers" (type 7 for the next page of the list). Its desktop needs OPENSTEP
+4.2 Patch 4's "VESA 2.0 Display Driver" on the W32i: 256 colours from 640x480
+to 1280x1024 and 32K colours up to 1024x768, through the linear framebuffer.
+The 4.2 CD's own "Tseng Labs ET4000" driver doesn't fit (see Known limits), and
+its Window Server converts that driver with `/bin/ld`, which only the Developer
+CD brings ("Help! No Display drivers loaded!"). Without a desktop, install the
+patch from single-user mode (`-s` at the boot prompt) with the patch CD
+(archive.org's `apple-openstep-4.2-patch-4-updater.iso`, MD5
+`d32bc2da6bb8817ec00260c503526d65`) in the CD-ROM. In single-user mode its CD
+file system doesn't mount, so the commands copy the package from the CD's
+sectors, unpack it with the Installer's own tar and run its script, which
+writes the VBE boot loader:
+
+```
+mount -o remount /
+(dd if=/dev/rsd0h bs=2048 skip=31882 count=9892; dd if=/dev/rsd0h bs=2048 skip=41774 count=1 | dd bs=461 count=1) > /tmp/p4.tar.Z
+cd / && uncompress -c /tmp/p4.tar.Z | /NextAdmin/Installer.app/installer_bigtar xpf -
+dd if=/dev/rsd0h bs=2048 skip=31880 count=1 | dd bs=538 count=1 > /tmp/p4.post && sh /tmp/p4.post
+cd /usr/Devices
+cp VBE20DisplayDriver.config/Default.table VBE20DisplayDriver.config/Instance0.table
+cp System.config/Instance0.table /tmp/System.table
+sed -e 's/ TsengLabsET4000//' -e 's/EISABus"/EISABus VBE20DisplayDriver"/' /tmp/System.table > System.config/Instance0.table
+sync; reboot
+```
+
+The driver starts at 640x480 in 256 colours (`"VBE Mode" = "257"` in
+`VBE20DisplayDriver.config/Instance0.table`); 259, 261 and 263 are 800x600,
+1024x768 and 1280x1024, and 272, 275 and 278 the 32K-colour modes. A verbose
+boot (`-v`) lists them. The 4.2 CD has no NE2000 driver.
 
 ## Getting started
 
@@ -222,7 +254,9 @@ counts when the file is there). A change counts from the core's next start
 the file as it loads it, so its 1024x768 High Color modes (VESA 116h and 117h)
 work, and it becomes VESA 2.0: its 256-colour, High Color and True Color modes
 get a linear framebuffer at 64 MB, and it gains the palette call and page flips
-at the vertical retrace that VESA 2.0 programs such as Quake use.
+at the vertical retrace that VESA 2.0 programs such as Quake use. Its mode list
+comes in the caller's own block, as from many VESA 2.0 BIOSes (OPENSTEP's
+boot loader finds it only there).
 
 For an empty hard disk, make a 2 GB file of zeros and copy it to the card as
 `/z486/hdd.img`. On Windows, in PowerShell:
@@ -497,6 +531,11 @@ its frames to the network; here the core does that itself.
 - Linux's VESA framebuffer (`vga=791` and the like) stops with "undefined mode
   number" on the ET4000AX, whose BIOS offers no linear modes. Use the W32i,
   whose BIOS offers them (VESA 2.0).
+- 16-colour (planar) VGA modes have 64 KB per plane, as on the VGA the core
+  comes from: a mode that needs more, such as OPENSTEP 4.2's "Tseng Labs
+  ET4000" driver (1024x768 in 4 greys, 96 KB a plane), shows lines 512 to 767
+  over lines 0 to 255. Packed SVGA modes (256 colours and more) don't have
+  this limit.
 - NetBSD 11's X server finds no display driver: they want PCI or a framebuffer
   console (`vesa` reports no devices, `wsfb` finds no framebuffer on the LEGACY
   kernel's text console), as on a real ISA or VLB 486. The console, disks and

@@ -42,6 +42,11 @@ linear window at CR30 << 22 from 64 MB (w32_top.sv LIN_MIN, the R6's RAM ends th
     bin). The bank switch follows the BIOS's 4F05h (C000:5DEA), the display start takes the
     CRTC address (bytes / 4) in DX:CX as VESA 2.0 says. The Eleventh Hour jumped to address 0
     without it.
+  - 4F00h copies the mode list (C000:562A, 28 modes) into the caller's block at offset 22h
+    (the reserved area, within 256 bytes) and points VideoModePtr there (ES:DI+22h), as VESA
+    2.0 BIOSes may: code at C000:7E60, from the end of the code at C000:7C20. OPENSTEP 4.2
+    Patch 4's booter reads the list at VideoModePtr taken as a flat address (its buffer has
+    ES = 0), so a list in the ROM gave it "VESA not available."
 
   - The last byte keeps the byte sum at 0.
 
@@ -110,6 +115,7 @@ VBE_TAB = 0x7CA0                        # the new table: 4F00h-4F09h
 VBE_DISP = 0x7CC0                       # 4F07h with BL=80h
 VBE_PAL = 0x7CD0                        # 4F09h
 VBE_PMI = 0x7D40                        # 4F0Ah: ES:DI and CX into the INT 10h frame
+VBE_LIST = 0x7E60                       # 4F00h: the mode list into the caller's block
 PMI_TAB = 0x7D60                        # its table and 32-bit code (tools/w32_pmi.asm, nasm)
 PMI = bytes.fromhex(
     "1A006700AA000800CB03CD03C803C903D403D503DA03FFFFFFFF84FF75445251"
@@ -159,7 +165,21 @@ def vbe_info():
     c.b += b"\xB8" + struct.pack("<H", OEM_STR)         # mov ax,55EAh
     c("AB")("8CC8")("AB")                               # stosw; mov ax,cs; stosw
     c.jcc(0xE2, "p")                                    # loop
-    c("B84F00").jmp(EXIT)
+    return c.jmp(VBE_LIST).done()                       # ES:DI = offset 22h
+
+
+def vbe_list():
+    c = Code(VBE_LIST)                                  # ES:DI = the block's offset 22h
+    c("26C575EC")                                       # lds si,es:[di-14h] (VideoModePtr)
+    c("26897DEC")                                       # mov es:[di-14h],di
+    c("268C45EE")                                       # mov es:[di-12h],es
+    c("B96E00").label("m")                              # mov cx,110 (to offset FEh)
+    c("AD")("AB")                                       # lodsw; stosw
+    c("3DFFFF").jcc(0x74, "x")                          # cmp ax,0FFFFh; jz (copied the end)
+    c.jcc(0xE2, "m")                                    # loop
+    c("26C745FEFFFF")                                   # mov word es:[di-2],0FFFFh (cut)
+    c.label("x")
+    c("B84F00").jmp(EXIT)                               # (the frame's pops restore DS, SI)
     return c.done()
 
 
@@ -264,7 +284,7 @@ def parts(rom):
     new_disp[-2:] = struct.pack("<H", VBE_TAB)          # jmp cs:[si+7CA0h]
     p += [(DISP_AT, bytes.fromhex(DISP_OLD), bytes(new_disp)),
           (VBE_TAB, None, vbe_table(rom)), (VBE_DISP, None, vbe_disp()), (VBE_PAL, None, vbe_pal()),
-          (VBE_PMI, None, vbe_pmi()), (PMI_TAB, None, PMI)]
+          (VBE_PMI, None, vbe_pmi()), (PMI_TAB, None, PMI), (VBE_LIST, None, vbe_list())]
     return p
 
 

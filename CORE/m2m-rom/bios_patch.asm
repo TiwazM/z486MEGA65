@@ -62,8 +62,12 @@
 ; (the display start at the vertical retrace, C000:7CC0), which the BIOS took
 ; as "get": Quake's page flips. 4F0Ah (C000:7D40) returns VESA 2.0's protected
 ; mode interface, a table and 32-bit code at C000:7D60 (tools/w32_pmi.asm):
-; The Eleventh Hour calls it. tools/w32_bios_patch.py makes W32_S1,
-; W32_S2 and W32_TAB from the file (--check compares, --dis shows the code).
+; The Eleventh Hour calls it. 4F00h copies the mode list into the caller's
+; block at offset 22h and points VideoModePtr there (C000:7E60), as VESA 2.0
+; BIOSes may: OPENSTEP 4.2 Patch 4's booter reads the list at VideoModePtr as
+; a flat address and said "VESA not available". tools/w32_bios_patch.py makes
+; W32_S1, W32_S2 and W32_TAB from the file (--check compares, --dis shows the
+; code).
 ;
 ; PC_ROM_LOAD calls BPT_CLR, then BPT_ADD with every word it loads; BIOS_PATCH
 ; and W32_PATCH write through BPT_POKE (the includer's: R8 = 4K window, R9 =
@@ -200,7 +204,8 @@ BPT_TAB         .DW     0x01FA, 0x0904, 0xE8FD
 ; (C000:5688, 5B4E, 5BD8), 4F02h's mask (C000:5B9F), the 4Fxxh dispatcher's
 ; limit and table (C000:560F, 561B), the jump to 7C00 (two NOPs) at
 ; C000:7686..768B, C000:76EE (cmp al,al), C000:7C00..7C13 (mode 38h),
-; C000:7C20..7E55 (VESA 2.0) and the sum byte at C000:7FFF, from
+; C000:7C20..7E55 (VESA 2.0), C000:7E60..7E83 (4F00h's mode list) and the sum
+; byte at C000:7FFF, from
 ; tools/w32_bios_patch.py; before it the file's size (32 KB) and sums
 BPT_D_W32I      .DW     0, 0x8000, W32_S1, W32_S2
 W32_TAB         .DW     0x01E2, 0x0B07, 0x0B3C
@@ -236,9 +241,8 @@ W32_TAB         .DW     0x01E2, 0x0B07, 0x0B3C
                 .DW     0x01E3, 0x0E15, 0x8CAB
                 .DW     0x01E3, 0x0E16, 0xABC8
                 .DW     0x01E3, 0x0E17, 0xF7E2
-                .DW     0x01E3, 0x0E18, 0x4FB8
-                .DW     0x01E3, 0x0E19, 0xE900
-                .DW     0x01E3, 0x0E1A, 0x8E15
+                .DW     0x01E3, 0x0E18, 0x2DE9
+                .DW     0x01E3, 0x0E19, 0xFF02
                 .DW     0x01E3, 0x0E20, 0xF626
                 .DW     0x01E3, 0x0E21, 0x0105
                 .DW     0x01E3, 0x0E22, 0x1C74
@@ -486,5 +490,21 @@ W32_TAB         .DW     0x01E2, 0x0B07, 0x0B3C
                 .DW     0x01E3, 0x0F28, 0x66C3
                 .DW     0x01E3, 0x0F29, 0x4FB8
                 .DW     0x01E3, 0x0F2A, 0xC301
-                .DW     0x01E3, 0x0FFF, 0x8DFF
+                .DW     0x01E3, 0x0F30, 0xC526
+                .DW     0x01E3, 0x0F31, 0xEC75
+                .DW     0x01E3, 0x0F32, 0x8926
+                .DW     0x01E3, 0x0F33, 0xEC7D
+                .DW     0x01E3, 0x0F34, 0x8C26
+                .DW     0x01E3, 0x0F35, 0xEE45
+                .DW     0x01E3, 0x0F36, 0x6EB9
+                .DW     0x01E3, 0x0F37, 0xAD00
+                .DW     0x01E3, 0x0F38, 0x3DAB
+                .DW     0x01E3, 0x0F3A, 0x0874
+                .DW     0x01E3, 0x0F3B, 0xF7E2
+                .DW     0x01E3, 0x0F3C, 0xC726
+                .DW     0x01E3, 0x0F3D, 0xFE45
+                .DW     0x01E3, 0x0F3F, 0x4FB8
+                .DW     0x01E3, 0x0F40, 0xE900
+                .DW     0x01E3, 0x0F41, 0x8BC7
+                .DW     0x01E3, 0x0FFF, 0x1FFF
                 .DW     0
