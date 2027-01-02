@@ -14,7 +14,8 @@
  *      line position, smooth at any scale (-e: the MEGA65's own rule, whole HDMI lines);
  *      in the doubled modes a scanline per pair of VGA lines (200 scanlines);
  *      none where an HDMI line is more than half a PC line high;
- *   3. with the scanlines every second column at 240/255, with the mask (-m mask) 224/255.
+ *   3. with the scanlines every second column at 240/255, with the mask (-m mask) 224/255;
+ *   4. with the scanlines the menu's Brightness (-g): x1.25 or x1.5, at most 255.
  *
  * The scaler is a model of ascal (the M2M scaler) with 6 fraction bits: Sharp (the core's
  * default), Smooth (bilinear) or Pixels (nearest), centred. ascal's own phase can sit a
@@ -28,6 +29,7 @@
  *   -f F       the scaler: sharp (default), smooth, pixels
  *   -m M       off (just the scaler), m65 (default), mask
  *   -b 0|1     the horizontal filter: 1 (default, as in the core) or 0 (no blur)
+ *   -g G       the Brightness: 0 (default, Normal), 25 or 50 (per cent)
  *   -e         the MEGA65's exact scanline rule instead of the smooth one
  *   -d 0|1     the VGA's doubled mode (2x2 pixels, 200 scanlines, 4-pixel filter); default:
  *              on for pictures up to 400x300 (320x200, 320x240), which are then doubled
@@ -67,6 +69,7 @@ typedef struct {
     int mask;   /* mask_i /= 00: odd columns at 224, else 240 */
     int soft;   /* soft_i: the horizontal filter */
     int tv;     /* tv_i: a scanline per pair of VGA lines, the 4-pixel filter */
+    int gain;   /* gain_i: 0 x1, 1 x1.25, 2 x1.5 */
 } crt_cfg;
 
 typedef struct {
@@ -163,8 +166,11 @@ static void crt_line(crt_state *s, const crt_cfg *c, unsigned vfrac, int vodd,
             unsigned p = in[3 * x + i], v = p;
             if (c->soft)
                 v = c->tv ? (p + t1[i] + t2[i] + t3[i]) >> 2 : (p + t1[i]) >> 1;
-            if (on)
-                v = (v * lum) >> 8;
+            if (on) {
+                unsigned prod = v * lum;            /* the DSP's 16 bits */
+                unsigned lit = prod + (c->gain == 1 ? prod >> 2 : c->gain >= 2 ? prod >> 1 : 0);
+                v = lit > 65535 ? 255 : lit >> 8;
+            }
             out[3 * x + i] = (uint8_t)v;
             t3[i] = t2[i];
             t2[i] = t1[i];
@@ -711,10 +717,11 @@ static void usage(void)
 {
     fprintf(stderr,
         "usage: crt_m65 [-s WxH] [-f sharp|smooth|pixels] [-m off|m65|mask] [-b 0|1] [-e]\n"
-        "               [-d 0|1] IN.png|IN.ppm OUT.png|OUT.ppm\n"
+        "               [-g 0|25|50] [-d 0|1] IN.png|IN.ppm OUT.png|OUT.ppm\n"
         "  -s  the scaled picture (default 1280x960)   -f  the scaler (default sharp)\n"
         "  -m  CRT off, MEGA65 (default) or MEGA65 + mask\n"
         "  -b  the horizontal filter, the blur: 1 (default, as in the core) or 0\n"
+        "  -g  the Brightness in per cent: 0 (default, Normal), 25 or 50\n"
         "  -e  the MEGA65's exact scanline rule     -d  the VGA's doubled mode (default:\n"
         "      on for pictures up to 400x300, which are doubled)\n"
         "  -v  the MEGA65's own V200 picture (each line on two output lines, no scaler)\n"
@@ -726,7 +733,7 @@ static void usage(void)
 int main(int argc, char **argv)
 {
     int ow = 1280, oh = 960, filt = F_SHARP, mode = 1, blur = 1, exact = 0, dbl = -1, a;
-    int m65 = 0, ry = 1, rx = 1, zoom = 1;
+    int m65 = 0, ry = 1, rx = 1, zoom = 1, gain = 0;
     const char *fin = NULL, *fout = NULL;
 
     for (a = 1; a < argc; a++) {
@@ -760,6 +767,9 @@ int main(int argc, char **argv)
             if (mode < 0) usage();
         } else if (!strcmp(o, "-b")) {
             blur = atoi(v) != 0;
+        } else if (!strcmp(o, "-g")) {
+            gain = !strcmp(v, "0") ? 0 : !strcmp(v, "25") ? 1 : !strcmp(v, "50") ? 2 : -1;
+            if (gain < 0) usage();
         } else if (!strcmp(o, "-d")) {
             dbl = atoi(v) != 0;
         } else if (!strcmp(o, "-y") || !strcmp(o, "-x")) {
@@ -825,7 +835,8 @@ int main(int argc, char **argv)
         die("out of memory");
     scale(pic, iw, ih, ow, oh, filt, hd, vfrac, vodd);
 
-    crt_cfg c = {mode == 0 ? 0 : exact ? 2 : 1, mode == 2, mode != 0 && blur, mode != 0 && dbl};
+    crt_cfg c = {mode == 0 ? 0 : exact ? 2 : 1, mode == 2, mode != 0 && blur, mode != 0 && dbl,
+                 mode != 0 ? gain : 0};
     crt_picture(&c, hd, ow, oh, vfrac, vodd, out);
     if (zoom > 1) {                             /* whole pixels, for looking at it */
         uint8_t *z = malloc((size_t)ow * oh * 3 * zoom * zoom);

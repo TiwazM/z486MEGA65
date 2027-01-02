@@ -76,7 +76,9 @@ Rules (Megamiga's):
     (`o_vline_frac`, `o_vline_odd`) with the pixels; `crt_post.vhd` does the
     MEGA65 core's horizontal filter, scanlines on the core's own lines at any
     scale and every second column a little darker. It replaced the earlier
-    `scanlines` (every second HDMI line darker). `CORE/sim/run_crt_post.sh`.
+    `scanlines` (every second HDMI line darker). Since 2026-12-31 a brightness
+    (`gain_i` on the CRT word's bits 3..2, the old glow and gamma bits): the
+    result x1.25 or x1.5, at most 255. `CORE/sim/run_crt_post.sh`.
   - `unused-paths` (`M2M/vhdl/av_pipeline/av_pipeline.vhd`, `framework.vhd`,
     `qnice_wrapper.vhd`, `QNICE/qnice.vhd`; 2026-12-18): parts z486 builds but
     never uses, left out to make room on a full device (about 2,000 LUTs and

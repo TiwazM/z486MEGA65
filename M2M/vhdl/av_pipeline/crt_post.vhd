@@ -22,9 +22,14 @@
 --      lines on 1024, text on 720p), as the MEGA65 has none in its 400-line mode.
 --   3. With the scanlines, every second HDMI column a little darker: 240 of 255, or 224 with
 --      mask_i /= 00 (the MEGA65's SHDEMU, its simulated shadow mask).
+--   4. Brightness (gain_i, 2026-12-31): with the scanlines, the result times 1.25 (01) or 1.5
+--      (10, 11), at most 255. Steps 2 and 3 leave about 73 % of the picture's light (68 % with
+--      the mask), and an LCD has no CRT glow to make up for it: dark game scenes went nearly
+--      black. 00: the MEGA65's look as it is.
 --
 -- The MEGA65's table: even columns 255 / 128 (bright / dark line), odd 240 / 112, with SHDEMU
--- 224 / 96; the pixel times that / 256. glow_i and gamma_i are not used.
+-- 224 / 96; the pixel times that / 256 (prod / 256; with gain_i (prod + prod / 4) / 256 or
+-- (prod + prod / 2) / 256, each division rounding down).
 --
 -- A line's darkening is worked out at its start (its overlap with the dark halves over four
 -- clocks, then an 8-step division by the line's height, measured as the step of vfrac_i from
@@ -51,8 +56,8 @@ entity crt_post is
       sl_i     : in  std_logic_vector(1 downto 0);     -- scanlines: 00 off, 01 smooth,
                                                        -- 10 the MEGA65's rule, 11 smooth
       mask_i   : in  std_logic_vector(1 downto 0);     -- /= 00: SHDEMU (odd columns 224)
-      glow_i   : in  std_logic;                        -- not used
-      gamma_i  : in  std_logic;                        -- not used
+      gain_i   : in  std_logic_vector(1 downto 0) := "00";  -- brightness: 00 x1, 01 x1.25,
+                                                       -- 10 and 11 x1.5 (with the scanlines)
       soft_i   : in  std_logic := '0';                 -- the horizontal filter
       tv_i     : in  std_logic := '0';                 -- scanlines a pair of input lines
                                                        -- high, the 4-pixel filter
@@ -256,6 +261,7 @@ begin
       variable sum4         : unsigned(9 downto 0);
       variable sum2         : unsigned(8 downto 0);
       variable bright, lum  : unsigned(7 downto 0);
+      variable lit          : unsigned(16 downto 0);
    begin
       if rising_edge(clk_i) then
          -- 1: in, then the wait for the line's darkening
@@ -299,11 +305,20 @@ begin
          px3 <= px2;
          on3 <= line_on;
 
-         -- 4: out
+         -- 4: the brightness, out
          px4 <= px3;
          if on3 = '1' then
             for i in 0 to 2 loop
-               px4.c(i) <= prod3(i)(15 downto 8);
+               case gain_i is
+                  when "00"   => lit := resize(prod3(i), 17);
+                  when "01"   => lit := resize(prod3(i), 17) + prod3(i)(15 downto 2);
+                  when others => lit := resize(prod3(i), 17) + prod3(i)(15 downto 1);
+               end case;
+               if lit(16) = '1' then
+                  px4.c(i) <= (others => '1');
+               else
+                  px4.c(i) <= lit(15 downto 8);
+               end if;
             end loop;
          end if;
       end if;

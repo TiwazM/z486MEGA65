@@ -680,15 +680,14 @@ begin
    -- own lines (ascal's o_vline_frac) at any scale, every second column darker (341 LUTs,
    -- 3 DSPs out of context; the earlier gamma/beam/mask/glow version took ~1,040 LUTs and a
    -- block RAM tile). All off: the picture as it was, 19 clocks later (registered: the
-   -- overlay's blending behind it is this domain's slowest path). glow_i and gamma_i
-   -- (hdmi_crt_i(2) and (3)) are not used.
+   -- overlay's blending behind it is this domain's slowest path). hdmi_crt_i(3 downto 2) (the
+   -- old glow and gamma bits) are the brightness since 2026-12-31 (gain_i: x1, x1.25, x1.5).
    i_crt_post : entity work.crt_post
       port map (
          clk_i    => hdmi_clk_i,
          sl_i     => hdmi_scanlines_i,
          mask_i   => hdmi_crt_i(1 downto 0),
-         glow_i   => '0',
-         gamma_i  => hdmi_crt_i(3),
+         gain_i   => hdmi_crt_i(3 downto 2),
          soft_i   => hdmi_crt_i(4),
          tv_i     => hdmi_crt_i(5),
          vfrac_i  => hdmi_vline_frac,

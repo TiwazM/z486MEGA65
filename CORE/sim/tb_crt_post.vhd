@@ -11,8 +11,7 @@ entity tb_crt_post is
    generic (
       G_SL    : natural := 2;
       G_MASK  : natural := 1;
-      G_GLOW  : natural := 1;
-      G_GAMMA : natural := 1;
+      G_GAIN  : natural := 0;                  -- brightness: 0 x1, 1 x1.25, 2 x1.5
       G_SOFT  : natural := 0;
       G_TV    : natural := 0;
       G_OW    : natural := 960;
@@ -86,8 +85,7 @@ begin
          clk_i   => clk,
          sl_i    => std_logic_vector(to_unsigned(G_SL, 2)),
          mask_i  => std_logic_vector(to_unsigned(G_MASK, 2)),
-         glow_i  => to_unsigned(G_GLOW, 1)(0),
-         gamma_i => to_unsigned(G_GAMMA, 1)(0),
+         gain_i  => std_logic_vector(to_unsigned(G_GAIN, 2)),
          soft_i  => to_unsigned(G_SOFT, 1)(0),
          tv_i    => to_unsigned(G_TV, 1)(0),
          vfrac_i => vfrac, vodd_i => vodd,

@@ -43,7 +43,12 @@ OPENSTEP, and plays games from the CD era. The current version is **v0.6.2** (se
   resolution: a slightly soft picture, scanlines on the PC's own lines (one per
   game row in 320x200 and 320x240 games) and every second column a little
   darker: "MEGA65" (smooth scanlines at any scale) and "MEGA65 + mask" (its
-  simulated shadow mask)
+  simulated shadow mask). Its Brightness (Normal, +25 %, +50 %) makes up for
+  the light the scanlines take (about a quarter), so dark game scenes stay
+  visible on an LCD. Its SVGA scanlines "Pairs" gives games that draw their
+  320x200 art doubled in 640x480 (Gabriel Knight's CD version) one scanline per
+  game row, as in 320x200; leave it on "Single" for true 640x480 screens such
+  as a desktop
 - No tearing on HDMI (the scaler keeps three frames)
 - VGA out: the HDMI picture, menu included, on the same steady clock, so LCDs
   sample it cleanly. For an analog monitor or a CRT, set HDMI to "Native" and
@@ -176,6 +181,12 @@ All on an R6.
   older frame) and judders in the boat scene with the game's own VGA driver.
   The VGA driver from a later Sierra game (the Gabriel Knight demo's), a known
   fix for KQ6, cures both.
+- **Indiana Jones and the Fate of Atlantis** (CD) has its own music volume,
+  which also sets the MT-32's: `]` louder, `[` softer (its reference card's
+  "Sound Control"). It starts in the middle, where the MT-32's music is faint
+  next to the speech. A few presses of `]` bring it up (the game's part volumes
+  went from about 30 to about 100 of 127). Games of that time often have keys
+  like these instead of a settings menu: their reference cards list them.
 - **DOS Quake** (and 486Quake) calibrates the joystick on port 2 as it starts,
   after "Playing registered version.", with its prompts on a console that isn't
   on screen yet, so it seems to hang. Set "Joystick: Off" in the menu (HELP)

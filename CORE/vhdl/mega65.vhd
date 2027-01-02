@@ -65,7 +65,8 @@ port (
    qnice_ascal_triplebuf_o : out std_logic;
    qnice_scanlines_o       : out std_logic_vector(1 downto 0);  -- 00 off, 01 smooth, 10 the
                                                                 -- MEGA65's rule (crt_post.vhd)
-   -- M2M-UPSTREAM crt-post: bits 1..0 the MEGA65's shadow mask (/= 00), bits 2 and 3 unused,
+   -- M2M-UPSTREAM crt-post: bits 1..0 the MEGA65's shadow mask (/= 00), bits 3..2 the
+   -- brightness (00 x1, 01 x1.25, 10 x1.5),
    -- bit 4 the horizontal filter, bit 5 scanlines a pair of the VGA's lines high
    qnice_crt_o             : out std_logic_vector(5 downto 0);
    -- M2M-UPSTREAM native: bit 24 = the picture unscaled in a 23..12 x 11..0 window
@@ -384,26 +385,29 @@ constant C_MENU_FLT_SMOOTH    : natural := 43;  -- (42: Sharp, the default)
 constant C_MENU_FLT_PIXELS    : natural := 44;
 constant C_MENU_CRT_M65       : natural := 51;  -- CRT: the MEGA65 core's look (50: off, the default)
 constant C_MENU_CRT_MASK      : natural := 52;  -- CRT: the MEGA65's look with its shadow mask
-constant C_MENU_RF_ORIG       : natural := 59;  -- the VGA's own refresh (58: 60 Hz, the default)
-constant C_MENU_JOY_P5        : natural := 66;  -- the game port's fire 2 on pin 5 (65: pin 9)
-constant C_MENU_JOY_OFF       : natural := 67;  -- no joystick on the game port (201h reads FFh)
-constant C_MENU_JOY_COUNT     : natural := 72;  -- the game port counts reads (71: timed, the default)
-constant C_MENU_JOY_RAMP      : natural := 77;  -- the axes from the ramp, 0.35 s (76: Digital, the default)
-constant C_MENU_JOY_RAMP_SLOW : natural := 78;  -- the axes from the ramp, 0.7 s
-constant C_MENU_JOY_SNAP      : natural := 80;  -- with a ramp: back to centre at once (default off)
-constant C_MENU_MOUSE_15      : natural := 87;  -- Mouse speed: 1.5 times (86: 1, the default)
-constant C_MENU_MOUSE_2       : natural := 88;  -- Mouse speed: 2 times
-constant C_MENU_MOUSE_3       : natural := 89;  -- Mouse speed: 3 times
-constant C_MENU_SND_SB        : natural := 95;  -- Sound: the SB16 alone (no MT-32)
-constant C_MENU_SND_MT32      : natural := 96;  -- Sound: the MT-32 alone (97: both, the default)
-constant C_MENU_SB_MIXRST     : natural := 98;  -- momentary: the SB16 mixer to its reset levels
-constant C_MENU_MT32M_CM      : natural := 102; -- MT-32 model: the CM-32L (101: the MT-32, the default)
-constant C_MENU_MT32O_AUTH    : natural := 107; -- MT-32 output: the real DAC's bit order (106: clean, the default)
-constant C_MENU_MT32V_FULL    : natural := 111; -- MT-32 volume: full (112: -6 dB, the default)
-constant C_MENU_MT32V_12      : natural := 113; -- MT-32 volume: -12 dB
-constant C_MENU_NET           : natural := 116; -- the NE2000 and the Ethernet port (default off)
-constant C_MENU_W32           : natural := 117; -- the VGA is an ET4000/W32i (default on; CORE/sv/w32)
-constant C_MENU_RESET         : natural := 120; -- momentary: m2m-rom.asm resets through the CSR
+constant C_MENU_CRT_B25       : natural := 57;  -- CRT brightness: x1.25 (56: normal, the default)
+constant C_MENU_CRT_B50       : natural := 58;  -- CRT brightness: x1.5
+constant C_MENU_CRT_PAIRS     : natural := 63;  -- CRT: SVGA scanlines in pairs (62: single, the default)
+constant C_MENU_RF_ORIG       : natural := 70;  -- the VGA's own refresh (69: 60 Hz, the default)
+constant C_MENU_JOY_P5        : natural := 77;  -- the game port's fire 2 on pin 5 (76: pin 9)
+constant C_MENU_JOY_OFF       : natural := 78;  -- no joystick on the game port (201h reads FFh)
+constant C_MENU_JOY_COUNT     : natural := 83;  -- the game port counts reads (82: timed, the default)
+constant C_MENU_JOY_RAMP      : natural := 88;  -- the axes from the ramp, 0.35 s (87: Digital, the default)
+constant C_MENU_JOY_RAMP_SLOW : natural := 89;  -- the axes from the ramp, 0.7 s
+constant C_MENU_JOY_SNAP      : natural := 91;  -- with a ramp: back to centre at once (default off)
+constant C_MENU_MOUSE_15      : natural := 98;  -- Mouse speed: 1.5 times (97: 1, the default)
+constant C_MENU_MOUSE_2       : natural := 99;  -- Mouse speed: 2 times
+constant C_MENU_MOUSE_3       : natural := 100; -- Mouse speed: 3 times
+constant C_MENU_SND_SB        : natural := 106; -- Sound: the SB16 alone (no MT-32)
+constant C_MENU_SND_MT32      : natural := 107; -- Sound: the MT-32 alone (108: both, the default)
+constant C_MENU_SB_MIXRST     : natural := 109; -- momentary: the SB16 mixer to its reset levels
+constant C_MENU_MT32M_CM      : natural := 113; -- MT-32 model: the CM-32L (112: the MT-32, the default)
+constant C_MENU_MT32O_AUTH    : natural := 118; -- MT-32 output: the real DAC's bit order (117: clean, the default)
+constant C_MENU_MT32V_FULL    : natural := 122; -- MT-32 volume: full (123: -6 dB, the default)
+constant C_MENU_MT32V_12      : natural := 124; -- MT-32 volume: -12 dB
+constant C_MENU_NET           : natural := 127; -- the NE2000 and the Ethernet port (default off)
+constant C_MENU_W32           : natural := 128; -- the VGA is an ET4000/W32i (default on; CORE/sv/w32)
+constant C_MENU_RESET         : natural := 131; -- momentary: m2m-rom.asm resets through the CSR
 
 -- The internal floppy drive as a PC drive writes (fdd_phys.vhd); false: a read-only build
 constant C_FDD_WRITE          : boolean := true;
@@ -531,7 +535,8 @@ signal main_dbg_vga_bad       : std_logic;
 signal main_dbg_first_instr   : std_logic;
 signal main_dbg_post_code     : std_logic_vector(7 downto 0);
 signal main_vga_dbl           : std_logic;                       -- the VGA repeats each row
-signal qnice_vga_dbl          : std_logic_vector(0 downto 0);    -- (crt_post's TV scanlines)
+signal qnice_vga_dbl          : std_logic_vector(1 downto 0);    -- 0: main_vga_dbl, 1: main_fb_en
+                                                                  -- (crt_post's TV scanlines)
 signal main_dbg_post_write    : std_logic;
 signal main_dbg_cpu_pe        : std_logic;
 signal main_dbg_cpu_cs        : std_logic_vector(15 downto 0);
@@ -2388,15 +2393,17 @@ begin
          dst_data_o => main_iot_arm
       ); -- i_cdc_iot_arm
 
-   -- the VGA repeats each row (200/240-line modes): crt_post.vhd's TV scanlines pair the lines
+   -- the VGA repeats each row (200/240-line modes): crt_post.vhd's TV scanlines pair the lines;
+   -- the SVGA framebuffer is shown: they pair them with the CRT menu's "Pairs" too
    i_cdc_vga_dbl : entity work.cdc_stable
       generic map (
-         G_DATA_SIZE    => 1,
+         G_DATA_SIZE    => 2,
          G_REGISTER_SRC => true
       )
       port map (
          src_clk_i     => main_clk,
          src_data_i(0) => main_vga_dbl,
+         src_data_i(1) => main_fb_en,
          dst_clk_i     => qnice_clk_i,
          dst_data_o    => qnice_vga_dbl
       ); -- i_cdc_vga_dbl
@@ -2881,7 +2888,11 @@ begin
    --                   (a pair of the VGA's lines when it repeats each row: 320x200's 200
    --                   scanlines), every second column at 240/255
    --    MEGA65 + mask  MEGA65 with its simulated shadow mask (odd columns at 224/255)
-   -- (bits 2 and 3, glow and CRT colours, are not used by this crt_post)
+   -- and its Brightness: the picture after the scanlines and the mask x1, x1.25 or x1.5, at most
+   -- 255 (they leave about 73 % of the light; dark game scenes went nearly black on an LCD), and
+   -- its SVGA scanlines: "Pairs" pairs the lines of the SVGA framebuffer's modes as the VGA's
+   -- doubled ones (for games that draw their 320x200 art doubled in 640x480, Gabriel Knight's CD
+   -- version: on 720p a 640x480 line gets 1.5 HDMI lines, too few for scanlines of its own)
    qnice_crt_on               <= (qnice_osm_control_i(C_MENU_CRT_M65) or
                                   qnice_osm_control_i(C_MENU_CRT_MASK)) and
                                  not qnice_osm_control_i(C_MENU_HDMI_NATIVE);
@@ -2892,10 +2903,12 @@ begin
    qnice_crt_o(1 downto 0)    <= "01" when qnice_crt_on = '1' and
                                            qnice_osm_control_i(C_MENU_CRT_MASK) = '1' else
                                  "00";                                        -- SHDEMU
-   qnice_crt_o(2)             <= '0';
-   qnice_crt_o(3)             <= '0';
+   qnice_crt_o(2)             <= qnice_crt_on and qnice_osm_control_i(C_MENU_CRT_B25);  -- x1.25
+   qnice_crt_o(3)             <= qnice_crt_on and qnice_osm_control_i(C_MENU_CRT_B50);  -- x1.5
    qnice_crt_o(4)             <= qnice_crt_on;                                -- the filter
-   qnice_crt_o(5)             <= qnice_crt_on and qnice_vga_dbl(0);           -- 200 lines
+   qnice_crt_o(5)             <= qnice_crt_on and                             -- 200 lines, or
+                                 (qnice_vga_dbl(0) or                         -- the SVGA pairs
+                                  (qnice_vga_dbl(1) and qnice_osm_control_i(C_MENU_CRT_PAIRS)));
    qnice_ascal_triplebuf_o    <= '1';         -- whole frames: the PC's 70 Hz text mode on 60 Hz
                                               -- HDMI tore while the screen changed
    qnice_flip_joyports_o      <= '0';
