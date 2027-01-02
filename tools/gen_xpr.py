@@ -27,11 +27,11 @@ CORE_VHDL = ["vhdl/globals.vhd", "vhdl/config.vhd", "vhdl/clk.vhd", "vhdl/ps2_de
              "vhdl/disk_sd.vhd", "vhdl/xadc_mon.vhd", "vhdl/fdd_sound.vhd",
              "vhdl/fdd_mfm_rx.vhd", "vhdl/fdd_mfm_tx.vhd", "vhdl/fdd_phys.vhd",
              "vhdl/eth_clk.vhd", "vhdl/eth_dna.vhd", "vhdl/eth_mac.vhd", "vhdl/eth_port.vhd",
-             "vhdl/mt32_hrarb.vhd", "vhdl/mega65.vhd"]
+             "vhdl/mt32_hrarb.vhd", "vhdl/pc_memwin.vhd", "vhdl/mega65.vhd"]
 CORE_SV = ["sv/guest_l2.sv", "sv/sb_soft.sv", "sv/mt32cm_board.sv", "sv/mt32_z486.sv",
            "sv/ne2000/ne2000_packet_ram.v", "sv/ne2000/ne2000_core.v", "sv/ne2000/ne2000_isa.v",
            "sv/ne2k_host.sv", "sv/ne2000_z486.sv", "sv/w32/w32_top.sv", "sv/w32/w32_sprite.sv",
-           "sv/w32/w32_arb.sv", "sv/w32/w32_acl.sv", "sv/z486_mega65.sv"]
+           "sv/w32/w32_arb.sv", "sv/w32/w32_acl.sv", "sv/pcmem_port.sv", "sv/z486_mega65.sv"]
 
 # Verilog include directories, relative to CORE/
 INCLUDE_DIRS = ["../z486", "../z486/x87", "../z486_MiSTer/src"]

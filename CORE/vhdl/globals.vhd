@@ -130,6 +130,13 @@ constant C_DEV_PC_CDTOC       : std_logic_vector(15 downto 0) := x"0105";
 -- windows 0x080-0x087 (into the machine's block RAM, mt32_z486.sv); write only.
 constant C_DEV_PC_MT32        : std_logic_vector(15 downto 0) := x"0106";
 
+-- The PC memory window (pc_memwin.vhd): the PC's memory (the SDRAM), read and written while the
+-- PC runs, for qmon.py's "mem" (the Shell's D and P commands). Words: PC byte address = window x
+-- 8 KB + offset x 2; bytes: window x 4 KB + offset, the byte in bits 7..0. Writes need
+-- C_DEV_PC_CTL 0x005E bit 0.
+constant C_DEV_PC_MEM         : std_logic_vector(15 downto 0) := x"0107";
+constant C_DEV_PC_MEMB        : std_logic_vector(15 downto 0) := x"0108";
+
 ----------------------------------------------------------------------------------------------------------
 -- Virtual Drive Management System: not used
 ----------------------------------------------------------------------------------------------------------

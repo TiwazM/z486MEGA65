@@ -1694,6 +1694,28 @@ IDE_PATCHES = {
 for _rel, _patches in IDE_PATCHES.items():
     PATCHES.setdefault(_rel, []).extend(_patches)
 
+# The PC memory window (2027-01-02, qmon.py "mem"): pcmem_port.sv (z486_mega65.sv) shares the
+# SDRAM's port 1 with the ISA DMA and sends the window's writes into the DMA's snoop: the L1
+# caches and the branch-target buffer drop the line as for a DMA write. The window owns the port
+# for its write and HOLD clocks after it, so a DMA write never lands while the snoop shows the
+# window's address; the DMA's own snoop is as before.
+MEMWIN_PATCHES = {
+    "z486_MiSTer/src/system.sv": [
+        ("    output        ext_mem1_write,\n",
+         "    output        ext_mem1_write,\n"
+         "    input  [31:0] ext_mem1_snoop_addr,   // MEGA65 (z486_sources.py): the PC memory window's\n"
+         "    input         ext_mem1_snoop_valid,  // write on port 1 (pcmem_port.sv), snooped as DMA's\n"),
+        ("assign dma_snoop_addr = {8'h0, dma_held_addr};\n",
+         "assign dma_snoop_addr = ext_mem1_snoop_valid ? ext_mem1_snoop_addr   // MEGA65 (z486_sources.py)\n"
+         "                                             : {8'h0, dma_held_addr};\n"),
+        ("assign dma_snoop_valid = boot_done && dma_held_valid && dma_held_wr;\n",
+         "assign dma_snoop_valid = boot_done && ((dma_held_valid && dma_held_wr) ||\n"
+         "                                      ext_mem1_snoop_valid);   // MEGA65 (z486_sources.py)\n"),
+    ],
+}
+for _rel, _patches in MEMWIN_PATCHES.items():
+    PATCHES.setdefault(_rel, []).extend(_patches)
+
 
 def _manifest(path, base, skip=None):
     out = []

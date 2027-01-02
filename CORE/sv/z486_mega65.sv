@@ -155,6 +155,10 @@ module z486_mega65 #(
     input  wire  [7:0] fast_off_sel,       // debug: z486's fast paths one by one (z486.sv)
     input  wire        wc_off,             // debug: framebuffer stores one by one (main_memory.sv)
     input  wire        rb_off,             // debug: framebuffer reads one by one (main_memory.sv)
+    // the PC memory window (pc_memwin.vhd, crossed to clk_sys; pcmem_port.sv below): requests
+    // {seq, armed, write, byte, address, data} and the echo {seq, status, data}
+    input  wire [47:0] memwin_req,
+    output wire [20:0] memwin_echo,
     output wire        dbg_fb_rd,          // debug: a CPU read of the framebuffer (a clock)
     output wire        dbg_rb_fill,        // debug: a read-buffer burst of 32 bytes (a clock)
     input  wire        sb_mixer_reset,     // the SB16 mixer to its reset levels (a clock: the menu)
@@ -306,6 +310,46 @@ wire  [7:0] guest_mem1_burstcount;
 wire        guest_mem1_ready;
 wire        guest_mem1_valid;
 wire        guest_mem1_write;
+// system.sv's port 1 (the ISA DMA) before pcmem_port, which shares the SDRAM's port 1 with the
+// PC memory window (qmon.py's "mem": the QNICE's C_DEV_PC_MEM / C_DEV_PC_MEMB, pc_memwin.vhd)
+wire [31:0] sys_mem1_addr;
+wire [31:0] sys_mem1_din;
+wire [31:0] sys_mem1_dout;
+wire        sys_mem1_resp_valid;
+wire  [3:0] sys_mem1_be;
+wire  [7:0] sys_mem1_burstcount;
+wire        sys_mem1_ready;
+wire        sys_mem1_valid;
+wire        sys_mem1_write;
+wire [31:0] memwin_snoop_addr;
+wire        memwin_snoop_valid;
+
+pcmem_port memwin_port (
+    .clk            (clk_sys),
+    .reset          (core_reset),
+    .req            (memwin_req),
+    .echo           (memwin_echo),
+    .sys_valid      (sys_mem1_valid),
+    .sys_write      (sys_mem1_write),
+    .sys_addr       (sys_mem1_addr),
+    .sys_din        (sys_mem1_din),
+    .sys_be         (sys_mem1_be),
+    .sys_burstcount (sys_mem1_burstcount),
+    .sys_ready      (sys_mem1_ready),
+    .sys_resp_valid (sys_mem1_resp_valid),
+    .sys_dout       (sys_mem1_dout),
+    .mem_valid      (guest_mem1_valid),
+    .mem_write      (guest_mem1_write),
+    .mem_addr       (guest_mem1_addr),
+    .mem_din        (guest_mem1_din),
+    .mem_be         (guest_mem1_be),
+    .mem_burstcount (guest_mem1_burstcount),
+    .mem_ready      (guest_mem1_ready),
+    .mem_resp_valid (guest_mem1_resp_valid),
+    .mem_dout       (guest_mem1_dout),
+    .snoop_addr     (memwin_snoop_addr),
+    .snoop_valid    (memwin_snoop_valid)
+);
 
 // The L2 cache between the CPU's port and the SDRAM's port 0; DMA writes (port 1) drop lines.
 // Its size: L2_IDX 14 = 256 KB (69 block RAMs), 13 = 128 KB, 12 = 64 KB; 0 = none (every
@@ -530,15 +574,17 @@ system #(
     .ext_mem0_ready      (cpu_mem0_ready),
     .ext_mem0_valid      (cpu_mem0_valid),
     .ext_mem0_write      (cpu_mem0_write),
-    .ext_mem1_addr       (guest_mem1_addr),
-    .ext_mem1_din        (guest_mem1_din),
-    .ext_mem1_dout       (guest_mem1_dout),
-    .ext_mem1_resp_valid (guest_mem1_resp_valid),
-    .ext_mem1_be         (guest_mem1_be),
-    .ext_mem1_burstcount (guest_mem1_burstcount),
-    .ext_mem1_ready      (guest_mem1_ready),
-    .ext_mem1_valid      (guest_mem1_valid),
-    .ext_mem1_write      (guest_mem1_write),
+    .ext_mem1_addr       (sys_mem1_addr),        // the ISA DMA, through pcmem_port (below)
+    .ext_mem1_din        (sys_mem1_din),
+    .ext_mem1_dout       (sys_mem1_dout),
+    .ext_mem1_resp_valid (sys_mem1_resp_valid),
+    .ext_mem1_be         (sys_mem1_be),
+    .ext_mem1_burstcount (sys_mem1_burstcount),
+    .ext_mem1_ready      (sys_mem1_ready),
+    .ext_mem1_valid      (sys_mem1_valid),
+    .ext_mem1_write      (sys_mem1_write),
+    .ext_mem1_snoop_addr (memwin_snoop_addr),    // the memory window's writes (z486_sources.py)
+    .ext_mem1_snoop_valid(memwin_snoop_valid),
 
     .ddram_busy          (sys_ddram_busy),     // through w32_arb (below)
     .ddram_burstcnt      (sys_ddram_burstcnt),

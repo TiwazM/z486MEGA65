@@ -104,6 +104,25 @@
 #                             buffer BUF (0..2, default 0) at the picture's size, about 15 s
 #                             for a text screen; a mode the scaler shows straight from the
 #                             PC's memory (its frame buffer mode) is not in it
+#
+# The PC's memory while it runs (the memory window: C_DEV_PC_MEM / C_DEV_PC_MEMB, pc_memwin.vhd,
+# pcmem_port.sv; about 4 KB/s). ADDR: a physical address in hex (9F000) or SEG:OFF in hex
+# (0040:006C); LEN: bytes, decimal or 0x hex (default 256). 0F800000 and up (the fixed linear
+# window) is the SVGA framebuffer, read from HyperRAM. A0000-BFFFF is the SDRAM under the VGA's
+# window, not the VGA's planes.
+#   qmon.py mem ADDR [LEN]    hex and ASCII
+#   qmon.py mem save ADDR LEN FILE    the bytes into FILE
+#   qmon.py mem find PATTERN [FROM [TO]]   where PATTERN is (hex bytes E803, t:text, w:N for
+#                             a 16-bit value, d:N for a 32-bit one; default 0-9FFFF)
+#   qmon.py mem diff FILE1 FILE2 [ADDR]   offline: the bytes that differ between two saves
+#                             (ADDR: where the saves start)
+#   qmon.py mem poke ADDR BYTE...   write bytes (hex), each with its own byte enable, in order,
+#                             then read them back; a timeout is waited out and reported (the
+#                             write ran late, was cancelled, or the PC's reset left it unknown)
+#                             and the bytes after it are not sent
+#   qmon.py mem test ADDR [N] MEMTEST.COM's test line (the address it shows): N rounds
+#                             (default 200) of a poke into the line the PC's CPU is using,
+#                             checked through the CPU's echo, its counter and its error count
 import os, re, sys, termios, time
 
 PORT = os.environ.get("QMON_PORT", "/dev/cu.usbserial-101")
@@ -974,6 +993,228 @@ def pc_ctl_read(addr):
     return dump(0x8000 + addr, 0x8000 + addr)[0]
 
 
+
+# ---------------------------------------------------------------------------------------------
+# The PC memory window (qmon.py mem)
+# ---------------------------------------------------------------------------------------------
+PC_MEM, PC_MEMB = 0x0107, 0x0108             # C_DEV_PC_MEM (words), C_DEV_PC_MEMB (bytes)
+MEMWIN_CTL = 0x005E                          # C_DEV_PC_CTL: bit 0 writes on; flags 12..8
+FB_BASE, FB_SIZE = 0x0F800000, 0x400000      # the linear window -> HyperRAM 0x400000
+MEMWIN_FLAGS = ["timeout", "late", "cancelled", "refused", "unknown"]
+
+
+def parse_addr(a):
+    if ":" in a:
+        seg, off = a.split(":")
+        return int(seg, 16) * 16 + int(off, 16)
+    return int(a, 16)
+
+
+def memwin_state():
+    v = pc_ctl_read(MEMWIN_CTL)
+    if v is None:
+        sys.exit("no answer from C_DEV_PC_CTL 0x005E (a core without the memory window?)")
+    return v
+
+
+def memwin_flags(v):
+    return [n for i, n in enumerate(MEMWIN_FLAGS) if v >> (8 + i) & 1]
+
+
+def mem_read(addr, n):
+    """n bytes from addr: the SDRAM through C_DEV_PC_MEM, or the framebuffer from HyperRAM."""
+    out = bytearray()
+    fb = FB_BASE <= addr < FB_BASE + FB_SIZE
+    if not fb and addr + n > 64 << 20:
+        sys.exit("beyond the PC's 64 MB")
+    a = addr & ~1
+    end = addr + n
+    while a < end:
+        if fb:
+            word = 0x200000 + (a - FB_BASE) // 2          # HyperRAM's word address
+            poke(0xFFF4, 0x0004)                          # M2M$HYPERRAM
+        else:
+            word = a // 2                                 # C_DEV_PC_MEM: 8 KB windows
+            poke(0xFFF4, PC_MEM)
+        win, off = word >> 12, word & 0xFFF
+        cnt = min(0x1000 - off, (end - a + 1) // 2)
+        poke(0xFFF5, win)
+        words = dump(0x8000 + off, 0x8000 + off + cnt - 1)
+        if None in words:
+            sys.exit("no answer reading %08X" % a)
+        for w in words:
+            out += bytes((w & 0xFF, w >> 8))
+        a += 2 * cnt
+    pc_dev()
+    if not fb:
+        f = memwin_flags(memwin_state())
+        if f:
+            print("(memory window: %s: EEEE words may be no data)" % ", ".join(f), file=sys.stderr)
+    skip = addr - (addr & ~1)
+    return bytes(out[skip:skip + n])
+
+
+def mem_write_on(on):
+    pc_dev()
+    poke(0x8000 + MEMWIN_CTL, 1 if on else 0)             # also clears the flags
+
+
+def mem_poke(addr, data):
+    """Bytes through C_DEV_PC_MEMB (one byte enable each), in order; stops at the first byte
+    with a flag (a timeout, say while the PC is in reset), so no later byte lands in a PC that
+    has been reset meanwhile. Returns (flags, n): the bytes before n were written; the byte at
+    n has the outcome the flags give (cancelled or refused: not written, late: written,
+    unknown: either); the bytes after it were not sent."""
+    if not (0 <= addr and addr + len(data) <= 64 << 20):
+        sys.exit("the memory window writes the PC's 64 MB only")
+    mem_write_on(True)
+    flags = set()
+    n = len(data)
+    for i, b in enumerate(data):
+        a = addr + i
+        poke(0xFFF4, PC_MEMB)
+        poke(0xFFF5, a >> 12)
+        poke(0x8000 + (a & 0xFFF), b)
+        pc_dev()
+        v = memwin_state()
+        if v >> 8 & 0x1F:
+            flags |= set(memwin_flags(v))
+            t = time.time()
+            while memwin_state() >> 4 & 1 and time.time() - t < 5:
+                time.sleep(0.05)                          # the recovery: the outcome follows
+            flags |= set(memwin_flags(memwin_state()))
+            n = i
+            break
+    mem_write_on(False)                                   # also clears the flags
+    return flags, n
+
+
+def mem_poke_report(addr, data, flags, n):
+    if flags:
+        print("memory window: %s at byte %d (%08X)%s" % (
+            ", ".join(sorted(flags)), n, addr + n,
+            "; the %d byte(s) after it not sent" % (len(data) - n - 1) if n < len(data) - 1 else ""))
+
+
+def hexdump(addr, data):
+    for i in range(0, len(data), 16):
+        row = data[i:i + 16]
+        print("%08X: %-48s %s" % (addr + i, " ".join("%02X" % b for b in row),
+                                  "".join(chr(b) if 32 <= b < 127 else "." for b in row)))
+
+
+def mem_pattern(p):
+    if p.startswith("t:"):
+        return p[2:].encode("latin-1")
+    if p.startswith("w:"):
+        return (int(p[2:], 0) & 0xFFFF).to_bytes(2, "little")
+    if p.startswith("d:"):
+        return (int(p[2:], 0) & 0xFFFFFFFF).to_bytes(4, "little")
+    return bytes.fromhex(p[2:] if p.startswith("x:") else p)
+
+
+def mem_cmd(a):
+    if a[:1] == ["save"] and len(a) == 4:
+        data = mem_read(parse_addr(a[1]), int(a[2], 0))
+        open(a[3], "wb").write(data)
+        print("%d bytes from %08X into %s" % (len(data), parse_addr(a[1]), a[3]))
+    elif a[:1] == ["find"] and 2 <= len(a) <= 4:
+        pat = mem_pattern(a[1])
+        lo = parse_addr(a[2]) if len(a) > 2 else 0
+        hi = parse_addr(a[3]) if len(a) > 3 else 0xA0000
+        found = []
+        step = 0x8000
+        tail = b""
+        for base in range(lo, hi, step):
+            chunk = mem_read(base, min(step, hi - base))
+            buf = tail + chunk
+            start = base - len(tail)
+            i = buf.find(pat)
+            while i >= 0:
+                found.append(start + i)
+                i = buf.find(pat, i + 1)
+            tail = buf[-(len(pat) - 1):] if len(pat) > 1 else b""
+            print("\r%08X" % (base + len(chunk)), end="", file=sys.stderr, flush=True)
+        print(file=sys.stderr)
+        for f in sorted(set(found)):
+            print("%08X  %04X:%04X" % (f, f >> 4, f & 15))
+        print("%d found" % len(set(found)))
+    elif a[:1] == ["diff"] and len(a) in (3, 4):
+        x, y = open(a[1], "rb").read(), open(a[2], "rb").read()
+        base = parse_addr(a[3]) if len(a) > 3 else 0
+        n = 0
+        for i in range(min(len(x), len(y))):
+            if x[i] != y[i]:
+                n += 1
+                if n <= 200:
+                    print("%08X: %02X -> %02X" % (base + i, x[i], y[i]))
+        print("%d bytes differ%s" % (n, " (the first 200 shown)" if n > 200 else ""))
+    elif a[:1] == ["poke"] and len(a) >= 3:
+        addr = parse_addr(a[1])
+        data = bytes(int(b, 16) for b in a[2:])
+        flags, n = mem_poke(addr, data)
+        back = mem_read(addr, len(data))
+        hexdump(addr, back)
+        mem_poke_report(addr, data, flags, n)
+        print("written" if back == data and not flags else "CHECK: read back differs or flags set")
+    elif a[:1] == ["test"] and len(a) in (2, 3):
+        mem_test(parse_addr(a[1]), int(a[2], 0) if len(a) > 2 else 200)
+    elif 1 <= len(a) <= 2:
+        addr = parse_addr(a[0])
+        data = mem_read(addr, int(a[1], 0) if len(a) > 1 else 256)
+        hexdump(addr, data)
+    else:
+        sys.exit("qmon.py mem ADDR [LEN] | save ADDR LEN FILE | find PATTERN [FROM [TO]] | "
+                 "diff F1 F2 [ADDR] | poke ADDR BYTE... | test ADDR [N]")
+
+
+def mem_test(line, rounds):
+    """MEMTEST.COM's line: +8 the CPU's counter, +12 the target we poke, +16 the CPU's echo of
+    the target, +20 its counter errors, +24 its DMA (floppy) errors, +28 "MTST", +32 its DMA
+    reads, +36 its sound IRQs."""
+    import random
+    def d32(b, o):
+        return int.from_bytes(b[o:o + 4], "little")
+    head = mem_read(line, 48)
+    if head[28:32] != b"MTST":
+        sys.exit("no MEMTEST line at %08X (the address MEMTEST.COM shows)" % line)
+    c0, dma0, irq0 = d32(head, 8), d32(head, 32), d32(head, 36)
+    polls_max = fails = 0
+    flags = set()
+    t0 = time.time()
+    done = 0
+    for r in range(rounds):
+        v = random.getrandbits(32) | 0x01000000
+        f, n = mem_poke(line + 12, v.to_bytes(4, "little"))
+        if f:
+            print(file=sys.stderr)
+            mem_poke_report(line + 12, v.to_bytes(4, "little"), f, n)
+            print("round %d: stopped (no more pokes after a flag)" % r)
+            flags |= f
+            break
+        for polls in range(1, 60):
+            echo = d32(mem_read(line + 16, 4), 0)
+            if echo == v:
+                break
+        else:
+            fails += 1
+            print("round %d: the CPU's echo %08X, poked %08X" % (r, echo, v))
+        polls_max = max(polls_max, polls)
+        done += 1
+        print("\r%d/%d" % (r + 1, rounds), end="", file=sys.stderr, flush=True)
+    print(file=sys.stderr)
+    tail = mem_read(line, 48)
+    c1, errs, ferr, dma1, irq1 = (d32(tail, o) for o in (8, 20, 24, 32, 36))
+    print("%d pokes in %.0f s: %d not seen by the CPU (at most %d reads to see one)" %
+          (done, time.time() - t0, fails, polls_max))
+    print("CPU counter %d -> %d, its counter errors %d, DMA reads %d -> %d (errors %d), "
+          "sound IRQs %d -> %d" % (c0, c1, errs, dma0, dma1, ferr, irq0, irq1))
+    if flags:
+        print("memory window: %s" % ", ".join(sorted(flags)))
+    ok = fails == 0 and errs == 0 and ferr == 0 and c1 != c0 and not flags
+    print("PASS" if ok else "FAIL")
+
+
 # Text as key presses: US layout (the PC without KEYB); the line into the 8042 carries
 # scan code set 2 (make = code, break = F0 code), the 8042 translates to set 1.
 KEYS2 = dict(zip("1234567890-=", b"\x16\x1e\x26\x25\x2e\x36\x3d\x3e\x46\x45\x4e\x55"))
@@ -1282,6 +1523,8 @@ elif args and args[0] == "keys":
     menu_keys(args[1:])
 elif args and args[0] == "menu":
     print(menu_text())
+elif args and args[0] == "mem":
+    mem_cmd(args[1:])
 elif args and args[0] == "shot" and len(args) in (2, 3):
     shot(args[1], int(args[2]) if len(args) > 2 else 0)
 else:

@@ -509,6 +509,18 @@ signal qnice_wc_off           : std_logic_vector(0 downto 0) := "0"; -- framebuf
 signal main_wc_off            : std_logic_vector(0 downto 0);
 signal qnice_rb_off           : std_logic_vector(0 downto 0) := "0"; -- framebuffer reads one by one (main_memory.sv)
 signal main_rb_off            : std_logic_vector(0 downto 0);
+-- the PC memory window (pc_memwin.vhd, z486_mega65.sv's pcmem_port.sv; qmon.py mem)
+signal qnice_memwin_sel_w     : std_logic;
+signal qnice_memwin_sel_b     : std_logic;
+signal qnice_memwin_data      : std_logic_vector(15 downto 0);
+signal qnice_memwin_wait      : std_logic;
+signal qnice_memwin_wr_en     : std_logic := '0';                -- C_DEV_PC_CTL 0x005E bit 0
+signal qnice_memwin_clr       : std_logic := '0';                -- a write to 0x005E (a clock)
+signal qnice_memwin_flags     : std_logic_vector(4 downto 0);
+signal qnice_memwin_seq       : std_logic_vector(2 downto 0);
+signal qnice_memwin_recov     : std_logic;
+signal main_memwin_req        : std_logic_vector(47 downto 0);
+signal main_memwin_echo       : std_logic_vector(20 downto 0);
 signal main_fb_rd             : std_logic;                      -- a CPU read of the framebuffer (a clock)
 signal main_rb_fill           : std_logic;                      -- a read-buffer burst (a clock)
 signal main_vram_rd_cnt       : unsigned(31 downto 0) := (others => '0');
@@ -968,6 +980,8 @@ component z486_mega65 is
       fast_off_sel       : in    std_logic_vector(7 downto 0);
       wc_off             : in    std_logic;
       rb_off             : in    std_logic;
+      memwin_req         : in    std_logic_vector(47 downto 0);
+      memwin_echo        : out   std_logic_vector(20 downto 0);
       dbg_fb_rd          : out   std_logic;
       dbg_rb_fill        : out   std_logic;
       sb_take_starved    : in    std_logic;
@@ -1466,6 +1480,8 @@ begin
          fast_off_sel       => main_fast_off,
          wc_off             => main_wc_off(0),
          rb_off             => main_rb_off(0),
+         memwin_req         => main_memwin_req,
+         memwin_echo        => main_memwin_echo,
          dbg_fb_rd          => main_fb_rd,
          dbg_rb_fill        => main_rb_fill,
          sb_take_starved    => not main_iot_arm(10),
@@ -2967,6 +2983,12 @@ begin
    --    0x005A..5D  read: the CPU's reads of the framebuffer (lo, hi) and the read buffer's
    --                32-byte bursts (lo, hi), mod 2^32, as of the last debug snapshot (16 ms;
    --                qmon.py vram)
+   --    0x005E      the PC memory window (C_DEV_PC_MEM / C_DEV_PC_MEMB, pc_memwin.vhd; qmon.py
+   --                mem): bit 0 = its writes allowed (0 after QNICE's reset); a write also
+   --                clears the flags. Read: bit 0 as written, bits 3..1 its seq, bit 4 =
+   --                recovering (accesses end at once with EEEE), bits 12..8 sticky flags:
+   --                timeout, late (a timed-out access ran after all), cancelled, refused (a write
+   --                without bit 0), unknown (the PC's reset came during an access)
    --    0x0010..17  read: the debug snapshot (p_main_dbg): status (bits 2..0 boot stage, 3 BIOS
    --                copied, 4/5 VGA BIOS signature checked/bad, 6 first instruction, 7 CPU PE,
    --                8 SDRAM busy, 9 PC in reset), POST count:code, CS, EIP low, EIP high,
@@ -3017,6 +3039,7 @@ begin
    p_qnice_pc_ctl : process (qnice_clk_i)
    begin
       if falling_edge(qnice_clk_i) then
+         qnice_memwin_clr <= '0';
          if qnice_dev_ce_i = '1' and qnice_dev_we_i = '1' and qnice_dev_id_i = C_DEV_PC_CTL then
             if qnice_dev_addr_i = x"0000000" then
                qnice_pc_roms_ok    <= qnice_dev_data_i(1 downto 0);
@@ -3028,6 +3051,9 @@ begin
                qnice_fast_off <= qnice_dev_data_i(7 downto 0);
                qnice_wc_off   <= qnice_dev_data_i(8 downto 8);
                qnice_rb_off   <= qnice_dev_data_i(9 downto 9);
+            elsif qnice_dev_addr_i = x"000005E" then
+               qnice_memwin_wr_en <= qnice_dev_data_i(0);
+               qnice_memwin_clr   <= '1';
             elsif qnice_dev_addr_i = x"0000004" then
                qnice_iot_arm(9 downto 0) <= '0' & qnice_dev_data_i(0) &
                                             std_logic_vector(unsigned(qnice_iot_arm(7 downto 0)) + 1);
@@ -3090,6 +3116,7 @@ begin
             qnice_fast_off      <= x"00";
             qnice_wc_off        <= "0";
             qnice_rb_off        <= "0";
+            qnice_memwin_wr_en  <= '0';
             qnice_hr_gap        <= x"1D";
          end if;
       end if;
@@ -3159,6 +3186,9 @@ begin
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000057", qnice_mt32_diag(15 downto 0));
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000058", qnice_mt32_diag(31 downto 16));
       put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"0000059", "000000" & qnice_rb_off & qnice_wc_off & qnice_fast_off);
+      put(v_ctl and qnice_dev_addr_i(27 downto 0) = x"000005E",
+          "000" & qnice_memwin_flags & "000" & qnice_memwin_recov & qnice_memwin_seq & qnice_memwin_wr_en);
+      put(qnice_memwin_sel_w = '1' or qnice_memwin_sel_b = '1', qnice_memwin_data);
       for k in 0 to 3 loop                     -- the framebuffer read counters (p_main_dbg)
          put(v_ctl and qnice_dev_addr_i(27 downto 0) = std_logic_vector(to_unsigned(16#5A# + k, 28)),
              qnice_dbg_vram(16 * k + 15 downto 16 * k));
@@ -3180,10 +3210,41 @@ begin
       qnice_dev_data_o <= v_d;
    end process p_qnice_dev_data;
    qnice_dev_wait_o <= qnice_disk_wait when qnice_disk_sel = '1' else
+                       -- the PC memory window: until the PC's side answers (at most ~20 us)
+                       qnice_memwin_wait when qnice_memwin_sel_w = '1' or qnice_memwin_sel_b = '1' else
                        -- an MT-32 ROM word waits until it is in the FIFO (it drains far faster
                        -- than QNICE reads the file: never in practice)
                        qnice_dev_ce_i and qnice_dev_we_i and not qnice_mt32_done
                           when qnice_mt32_sel = '1' else '0';
+
+   -- The PC memory window: the PC's memory (the SDRAM) through the QNICE's devices
+   -- C_DEV_PC_MEM (words) and C_DEV_PC_MEMB (bytes) while the PC runs (pc_memwin.vhd has the
+   -- rules; z486_mega65.sv's pcmem_port.sv does the accesses on the SDRAM's port 1 after the ISA
+   -- DMA). qmon.py's "mem" reads and writes it through the Shell's D and P commands.
+   qnice_memwin_sel_w <= '1' when qnice_dev_id_i = C_DEV_PC_MEM  else '0';
+   qnice_memwin_sel_b <= '1' when qnice_dev_id_i = C_DEV_PC_MEMB else '0';
+
+   i_memwin : entity work.pc_memwin
+      port map (
+         qnice_clk_i       => qnice_clk_i,
+         qnice_rst_i       => qnice_rst_i,
+         qnice_sel_w_i     => qnice_memwin_sel_w,
+         qnice_sel_b_i     => qnice_memwin_sel_b,
+         qnice_addr_i      => qnice_dev_addr_i,
+         qnice_data_i      => qnice_dev_data_i,
+         qnice_ce_i        => qnice_dev_ce_i,
+         qnice_we_i        => qnice_dev_we_i,
+         qnice_data_o      => qnice_memwin_data,
+         qnice_wait_o      => qnice_memwin_wait,
+         qnice_wr_en_i     => qnice_memwin_wr_en,
+         qnice_flags_clr_i => qnice_memwin_clr,
+         qnice_flags_o     => qnice_memwin_flags,
+         qnice_seq_o       => qnice_memwin_seq,
+         qnice_recov_o     => qnice_memwin_recov,
+         main_clk_i        => main_clk,
+         main_req_o        => main_memwin_req,
+         main_echo_i       => main_memwin_echo
+      ); -- i_memwin
 
    i_xadc_mon : entity work.xadc_mon
       port map (
