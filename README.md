@@ -5,7 +5,7 @@ A port of [z486_MiSTer](https://github.com/nand2mario/z486_MiSTer), nand2mario's
 to the MEGA65 R6.
 
 It runs at 66 MHz, boots DOS, Windows 3.11 to 98, OS/2 Warp 4, Linux, NetBSD and
-OPENSTEP, and plays games from the CD era. The current version is **v0.6.2** (see
+OPENSTEP, and plays games from the CD era. The current version is **v0.6.3** (see
 [Releases](https://github.com/TiwazM/z486MEGA65/releases)).
 
 ## Features
@@ -47,8 +47,8 @@ OPENSTEP, and plays games from the CD era. The current version is **v0.6.2** (se
   the light the scanlines take (about a quarter), so dark game scenes stay
   visible on an LCD. Its SVGA scanlines "Pairs" gives games that draw their
   320x200 art doubled in 640x480 (Gabriel Knight's CD version) one scanline per
-  game row, as in 320x200; leave it on "Single" for true 640x480 screens such
-  as a desktop
+  game row, as in 320x200 (best at 1280x960 or 1280x1024, with four HDMI lines
+  a game row); leave it on "Single" for true 640x480 screens such as a desktop
 - No tearing on HDMI (the scaler keeps three frames)
 - VGA out: the HDMI picture, menu included, on the same steady clock, so LCDs
   sample it cleanly. For an analog monitor or a CRT, set HDMI to "Native" and
@@ -124,6 +124,11 @@ OPENSTEP, and plays games from the CD era. The current version is **v0.6.2** (se
     Microsoft's 1.68 MB DMF). The drive finds the disk's rate and reads its
     write protect tab and disk change line by itself. The image mounted as that
     drive waits until the menu gives the drive back.
+- The PC's memory from `tools/qmon.py` over the serial port (`qmon.py mem`):
+  read, search, save and poke the PC's RAM while it runs, for debugging and
+  tests (about 3.5 KB/s). Writes stay off until a poke turns them on, one byte
+  at a time, and the CPU sees them at once. `tools/dos/memtest.s` (MEMTEST.COM)
+  tests it with the CPU and the DMA on the same memory.
 
 ## Tested
 

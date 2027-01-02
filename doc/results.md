@@ -365,6 +365,22 @@ with Patch 4's VESA driver at 1024x768x256 from a cold start, 4F00h in DEBUG (th
 ES:0222, 28 modes), Quake at 640x480 (VESA), The Eleventh Hour, Damn Small Linux's vesafb at
 1024x768x16 and Windows 95 at 1024x768 High Color.
 
+v0.6.3 (2027-01-02) is v063mw, a fresh `impl strong` of the CRT menu's Brightness and SVGA
+scanlines "Pairs" (bc9aed6) and the memory window for `qmon.py mem` (e305fcf; the build's
+source differs from it in one comment). main_clk +0.341 ns (+0.041 at the implementation
+target), hdmi_clk +0.301 ns, qnice_clk +0.269 ns, mt32_clk +2.381 ns, hold +0.056 ns; 106.3K
+LUTs (79.0 %), 31,892 slices (94.78 %: this report counts no prohibited slices, the earlier
+ones 200; 95.34 % on their basis), block RAM 359/364, 93 DSPs; reset release
+(`tools/reset_check.tcl`) recovery +2.62 ns, removal +3.22 ns. The window is 201 LUTs and 372
+FFs; its paths have 1.9 ns or more at the target (the port-1 mux +2.46, the snoop +3.19, the
+DMA's ready +6.03). The same changes without the window (v063br): +0.308 ns (+0.008 at the
+target), 106.2K LUTs. On the board: Brightness +25 % and +50 %, "Pairs" at 576p and
+1280x1024, Quake `timedemo demo1` 8.2 fps (as v0.6.1), PIOTEST 105 rounds (1,668 MB, 0 wrong;
+REP INSW 3332 KB/s, IN loop 3106, REP INSD 3951, IN check 3953), Windows 95 with its startup
+sound (16-bit Sound Blaster DMA); `qmon.py mem`: F0000-FFFFF equal to the ROM copy in HyperRAM, MEMTEST 2000 rounds
+each with the CPU alone, Sound Blaster DMA reads and floppy DMA writes on the same line,
+"Reset the PC" during pokes (the pending one cancelled).
+
 ## Builds
 
 The whole core at **64 MHz** with the disks (floppies A: and B:, the IDE hard

@@ -106,7 +106,7 @@
 #                             PC's memory (its frame buffer mode) is not in it
 #
 # The PC's memory while it runs (the memory window: C_DEV_PC_MEM / C_DEV_PC_MEMB, pc_memwin.vhd,
-# pcmem_port.sv; about 4 KB/s). ADDR: a physical address in hex (9F000) or SEG:OFF in hex
+# pcmem_port.sv; about 3.5 KB/s). ADDR: a physical address in hex (9F000) or SEG:OFF in hex
 # (0040:006C); LEN: bytes, decimal or 0x hex (default 256). 0F800000 and up (the fixed linear
 # window) is the SVGA framebuffer, read from HyperRAM. A0000-BFFFF is the SDRAM under the VGA's
 # window, not the VGA's planes.
